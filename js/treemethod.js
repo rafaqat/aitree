@@ -16,6 +16,8 @@
 const TreeMethod = (() => {
   // Paper units. Numerical noise is near 1e-13 and real features are far larger,
   // so one tolerance decides every "same point" and "on the line" question.
+  // This fails for a tree with two events less than about 1e-8 apart that do not
+  // coincide: its features are near EPS, and the result can be an internal error.
   const EPS = 1e-9;
   const ROOMY_GAP = 1e-3;
   const SIBLING_SNAP = 0.05;
@@ -466,8 +468,8 @@ const TreeMethod = (() => {
     }
   }
 
-  /** Inset height at which the path between two non-adjacent corners becomes tight. */
-  function gussetTime(a, b, wa, wb, closing, D) {
+  /** First inset height after `earliest` at which the path between two non-adjacent corners is tight. */
+  function gussetTime(a, b, wa, wb, closing, D, earliest) {
     const dp = sub(b.p, a.p), dw = sub(wb, wa);
     const A = dot(dw, dw) - closing * closing, B = 2 * (dot(dp, dw) + D * closing), C = dot(dp, dp) - D * D;
     const roots = [], speed2 = dot(dw, dw) + closing * closing;
@@ -486,20 +488,20 @@ const TreeMethod = (() => {
       }
     }
     let first = Infinity;
-    for (const h of roots) if (h > 0 && h < first && D - h * closing >= -EPS) first = h;
+    for (const h of roots) if (h > earliest && h < first && D - h * closing >= -EPS) first = h;
     return first;
   }
 
   /** One inset stage: sweep every side up to the next event. Returns the next polygon. */
-  function inset(faces, T, corners, h0) {
-    const n = corners.length, g = cornerGeometry(corners);
+  function inset(faces, T, corners, g, h0) {
+    const n = corners.length;
     let dt = Infinity;
     for (let i = 0; i < n; i++) dt = Math.min(dt, g.s[i] / (g.cot[i] + g.cot[(i + 1) % n]));
     for (let i = 0; i < n; i++) {
       for (let j = i + 2; j < n; j++) {
         if (i === 0 && j === n - 1) continue;
         const D = T.dist(corners[i].tau, corners[j].tau);
-        dt = Math.min(dt, gussetTime(corners[i], corners[j], g.w[i], g.w[j], g.cot[i] + g.cot[j], D));
+        dt = Math.min(dt, gussetTime(corners[i], corners[j], g.w[i], g.w[j], g.cot[i] + g.cot[j], D, 0));
       }
     }
 
@@ -547,15 +549,29 @@ const TreeMethod = (() => {
     }
   }
 
-  function tightDiagonal(T, corners) {
+  /**
+   * The diagonal that the next inset would violate first, or null.
+   * A small gap alone does not make a diagonal active. Next to a short side a diagonal
+   * runs almost along a long side: its gap is far below EPS but closes only when the
+   * short side collapses. A cut there makes faces thinner than EPS.
+   */
+  function tightDiagonal(T, corners, g) {
     const n = corners.length;
+    let best = null, bestTime = Infinity;
     for (let i = 0; i < n; i++) {
       for (let j = i + 2; j < n; j++) {
         if (i === 0 && j === n - 1) continue;
-        if (norm(sub(corners[i].p, corners[j].p)) - T.dist(corners[i].tau, corners[j].tau) <= EPS) return [i, j];
+        const D = T.dist(corners[i].tau, corners[j].tau);
+        const gap = norm(sub(corners[i].p, corners[j].p)) - D;
+        if (gap > EPS) continue;
+        const time = gap <= 0 ? 0 : Math.max(0, gussetTime(corners[i], corners[j], g.w[i], g.w[j], g.cot[i] + g.cot[j], D, -EPS));
+        if (time <= EPS && time < bestTime) {
+          best = [i, j];
+          bestTime = time;
+        }
       }
     }
-    return null;
+    return best;
   }
 
   /** Universal molecule: fill the polygon with swept faces. */
@@ -567,14 +583,15 @@ const TreeMethod = (() => {
       while (corners.length > 2) {
         if (--budget < 0) fail('the fill did not end');
         if (debug) checkPolygon(T, corners);
-        const tight = tightDiagonal(T, corners);
+        const g = cornerGeometry(corners);
+        const tight = tightDiagonal(T, corners, g);
         if (tight) {
           const [i, j] = tight;
           pending.push({ corners: corners.slice(i, j + 1), h0 });
           pending.push({ corners: corners.slice(j).concat(corners.slice(0, i + 1)), h0 });
           break;
         }
-        ({ corners, h0 } = inset(faces, T, corners, h0));
+        ({ corners, h0 } = inset(faces, T, corners, g, h0));
       }
     }
   }
