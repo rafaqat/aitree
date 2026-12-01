@@ -178,6 +178,7 @@ const Renderer = (() => {
       pos.setXYZ(i, (verts[i].x - 0.5) * 2, 0, (verts[i].z - 0.5) * 2);
     }
     pos.needsUpdate = true;
+    paperGeo.setIndex(baseMeshData.indices);
     paperGeo.computeVertexNormals();
   }
 

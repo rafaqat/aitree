@@ -35,15 +35,128 @@ const FoldEngine = (() => {
     };
   }
 
-  function createPaperMesh(subdivisions) {
+  /**
+   * Grid mesh for the unit square. With fold lines, vertices next to each line move onto it
+   * and cell diagonals turn to follow it, so no triangle lies across a fold.
+   * foldLines must be the step lines in step order: each line is given in the coordinates
+   * of the paper as folded by the steps before it.
+   */
+  function createPaperMesh(subdivisions, foldLines) {
     const n = subdivisions + 1;
+    const lines = foldLines || [];
     const vertices = [];
     for (let row = 0; row < n; row++) {
       for (let col = 0; col < n; col++) {
         vertices.push({ x: col / subdivisions, y: 0, z: row / subdivisions });
       }
     }
-    return { vertices, subdivisions };
+    const { sides, axes } = snapToFoldLines(vertices, subdivisions, lines);
+    return {
+      vertices, subdivisions, axes,
+      foldLines: lines.map(l => ({ ...l })),
+      indices: buildIndices(subdivisions, sides)
+    };
+  }
+
+  /**
+   * Moves grid vertices onto the fold lines. Returns, for each line, the side of each vertex
+   * (-1, 0 on the line, 1) at the time of that fold, and the two vertices on the line that are
+   * farthest apart. The fold axis runs through those two: a line end point can be off the
+   * folded paper, or on a layer that an earlier step moved.
+   */
+  function snapToFoldLines(vertices, subdivisions, lines) {
+    const n = subdivisions + 1;
+    const cell = 1 / subdivisions;
+    // Just over half a cell: a grid edge is then never left with one end on each side.
+    const reach = cell * 0.5001;
+    const count = vertices.length;
+    const uv = vertices.map(v => ({ x: v.x, z: v.z }));
+    // lin maps a paper displacement to a displacement in the folded (uv) coordinates.
+    const lin = vertices.map(() => [1, 0, 0, 1]);
+    // lock: null = free, {x,z} = may slide along this paper direction, 'fixed' = may not move.
+    const lock = new Array(count).fill(null);
+    for (let row = 0; row < n; row++) {
+      for (let col = 0; col < n; col++) {
+        const onX = col === 0 || col === n - 1, onZ = row === 0 || row === n - 1;
+        if (onX && onZ) lock[row * n + col] = 'fixed';
+        else if (onX) lock[row * n + col] = { x: 0, z: 1 };
+        else if (onZ) lock[row * n + col] = { x: 1, z: 0 };
+      }
+    }
+
+    const sides = [], axes = [];
+    for (const line of lines) {
+      const side = new Int8Array(count);
+      sides.push(side);
+      axes.push(null);
+      const dx = line.x2 - line.x1, dz = line.y2 - line.y1;
+      const len = Math.hypot(dx, dz);
+      if (len < 1e-6) continue;
+      const ex = dx / len, ez = dz / len, nx = -ez, nz = ex;
+
+      for (let i = 0; i < count; i++) {
+        const d = (uv[i].x - line.x1) * nx + (uv[i].z - line.y1) * nz;
+        if (Math.abs(d) >= reach || lock[i] === 'fixed') continue;
+        const m = lin[i];
+        let mx, mz;
+        if (lock[i] === null) {
+          mx = -d * nx; mz = -d * nz;
+          lock[i] = { x: m[0] * ex + m[2] * ez, z: m[1] * ex + m[3] * ez };
+        } else {
+          const gx = m[0] * lock[i].x + m[1] * lock[i].z, gz = m[2] * lock[i].x + m[3] * lock[i].z;
+          const along = gx * nx + gz * nz;
+          if (Math.abs(along) < 1e-6) continue;
+          const slide = -d / along;
+          if (Math.abs(slide) > cell * 0.75) continue;
+          mx = slide * gx; mz = slide * gz;
+          lock[i] = 'fixed';
+        }
+        uv[i].x += mx; uv[i].z += mz;
+        // lin is orthogonal, so its transpose takes the uv move back to the paper.
+        vertices[i].x += m[0] * mx + m[2] * mz;
+        vertices[i].z += m[1] * mx + m[3] * mz;
+      }
+
+      let first = -1, last = -1, lo = Infinity, hi = -Infinity;
+      for (let i = 0; i < count; i++) {
+        const s = sideOfLine(uv[i].x, uv[i].z, line.x1, line.y1, line.x2, line.y2);
+        side[i] = s < -EPS ? -1 : s > EPS ? 1 : 0;
+        if (side[i] === 0) {
+          const along = (uv[i].x - line.x1) * ex + (uv[i].z - line.y1) * ez;
+          if (along < lo) { lo = along; first = i; }
+          if (along > hi) { hi = along; last = i; }
+        }
+        if (side[i] !== -1) continue;
+        uv[i] = reflectAcrossLine(uv[i].x, uv[i].z, line.x1, line.y1, line.x2, line.y2);
+        const m = lin[i];
+        const a = 1 - 2 * nx * nx, b = -2 * nx * nz, c = 1 - 2 * nz * nz;
+        lin[i] = [a * m[0] + b * m[2], a * m[1] + b * m[3], b * m[0] + c * m[2], b * m[1] + c * m[3]];
+      }
+      if (hi - lo > cell) axes[axes.length - 1] = [first, last];
+    }
+    return { sides, axes };
+  }
+
+  /** Two triangles per cell. The diagonal turns when that keeps both triangles on one side of every fold. */
+  function buildIndices(subdivisions, sides) {
+    const n = subdivisions + 1;
+    const indices = [];
+    const crossesFold = (i, j, k) => sides.some(s =>
+      Math.min(s[i], s[j], s[k]) < 0 && Math.max(s[i], s[j], s[k]) > 0);
+    for (let iy = 0; iy < subdivisions; iy++) {
+      for (let ix = 0; ix < subdivisions; ix++) {
+        const a = ix + n * iy, b = ix + n * (iy + 1), c = ix + 1 + n * (iy + 1), d = ix + 1 + n * iy;
+        const turn = (crossesFold(a, b, d) || crossesFold(b, c, d)) &&
+          !crossesFold(a, b, c) && !crossesFold(a, c, d);
+        if (turn) indices.push(a, b, c, a, c, d);
+        else indices.push(a, b, d, b, c, d);
+      }
+    }
+    return indices;
+  }
+
+  function sameLine(a, b) {
+    return !!a && a.x1 === b.x1 && a.y1 === b.y1 && a.x2 === b.x2 && a.y2 === b.y2;
   }
 
   function sampleMeshPoint(verts3D, subdivisions, ux, uz) {
@@ -65,7 +178,7 @@ const FoldEngine = (() => {
     };
   }
 
-  function applyFoldStep(verts3D, virtualUVs, baseMesh, step, progress) {
+  function applyFoldStep(verts3D, virtualUVs, baseMesh, step, progress, stepIndex) {
     const line = step.line;
     const maxAngle = step.foldAngle || Math.PI;
     const sign = step.type === 'mountain' ? -1 : 1;
@@ -80,13 +193,15 @@ const FoldEngine = (() => {
     const angle = sign * displayAngle;
     const subdivisions = baseMesh.subdivisions;
 
-    const pivot = sampleMeshPoint(verts3D, subdivisions, line.x1, line.y1);
-    const lineEnd = sampleMeshPoint(verts3D, subdivisions, line.x2, line.y2);
+    const axis2 = baseMesh.foldLines && sameLine(baseMesh.foldLines[stepIndex], line) ? baseMesh.axes[stepIndex] : null;
+    const pivot = axis2 ? verts3D[axis2[0]] : sampleMeshPoint(verts3D, subdivisions, line.x1, line.y1);
+    const lineEnd = axis2 ? verts3D[axis2[1]] : sampleMeshPoint(verts3D, subdivisions, line.x2, line.y2);
     const dx = lineEnd.x - pivot.x, dy = lineEnd.y - pivot.y, dz = lineEnd.z - pivot.z;
     const len = Math.sqrt(dx*dx + dy*dy + dz*dz);
     if (len < 1e-8) return { verts: verts3D, moved: new Uint8Array(verts3D.length) };
 
     const axis = { x: dx/len, y: dy/len, z: dz/len };
+    const lineLen = Math.hypot(line.x2 - line.x1, line.y2 - line.y1) || 1;
     const result = new Array(verts3D.length);
     const moved = new Uint8Array(verts3D.length);
     const bucklingIntensity = Math.sin(progress * Math.PI) * 0.05;
@@ -98,7 +213,7 @@ const FoldEngine = (() => {
       if (side < -EPS) {
         let rotated = rotateAroundAxis(verts3D[i], pivot, axis, angle);
         if (bucklingIntensity > 0) {
-          const dist = Math.abs(side) / len;
+          const dist = Math.abs(side) / lineLen;
           const bow = Math.sin(Math.min(1, dist * 3.0) * Math.PI) * bucklingIntensity;
           rotated.y += bow * sign;
         }
@@ -122,7 +237,7 @@ const FoldEngine = (() => {
       if (globalProgress <= start) break;
       const raw = Math.min(1, (globalProgress - start) / (end - start));
       const progress = raw < 0.5 ? 2*raw*raw : 1 - Math.pow(-2*raw + 2, 2)/2;
-      const result = applyFoldStep(verts, virtualUVs, baseMesh, steps[si], progress);
+      const result = applyFoldStep(verts, virtualUVs, baseMesh, steps[si], progress, si);
       verts = result.verts;
       if (raw >= 1.0) {
         const line = steps[si].line;
