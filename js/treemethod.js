@@ -352,13 +352,16 @@ const TreeMethod = (() => {
       outT.push(tags[i]);
     }
     if (outP.length < 3) return null;
-    let area2 = 0, perimeter = 0;
+    // A face is empty when its points lie within EPS of one line. The measure is the width,
+    // not the area: a needle with a short end longer than EPS keeps that end as an edge.
+    let width = Infinity;
     for (let i = 0; i < outP.length; i++) {
-      const j = (i + 1) % outP.length;
-      area2 += cross(outP[i], outP[j]);
-      perimeter += norm(sub(outP[j], outP[i]));
+      const edge = unit(sub(outP[(i + 1) % outP.length], outP[i]));
+      let reach = 0;
+      for (const q of outP) reach = Math.max(reach, cross(edge, sub(q, outP[i])));
+      width = Math.min(width, reach);
     }
-    return area2 / perimeter <= EPS ? null : { pts: outP, tags: outT };
+    return width <= EPS ? null : { pts: outP, tags: outT };
   }
 
   /** Keep the part of the polygon where normal · p + c ≥ 0. The cut edge gets `tag`. */
