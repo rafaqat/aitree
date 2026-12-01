@@ -8,6 +8,32 @@
  */
 const Packing = (() => {
 
+  /** The centered square of the tree canvas that maps onto the unit paper. */
+  function paperSquare(W, H) {
+    return { cx: W / 2, cy: H / 2, half: Math.min(W, H) * 0.42 };
+  }
+
+  /** Clip a unit-space segment to the paper. Returns null when none of it is on the paper. */
+  function clipToPaper(line) {
+    const dx = line.x2 - line.x1, dy = line.y2 - line.y1;
+    let t0 = 0, t1 = 1;
+    for (const [p, q] of [[-dx, line.x1], [dx, 1 - line.x1], [-dy, line.y1], [dy, 1 - line.y1]]) {
+      if (p === 0) {
+        if (q < 0) return null;
+      } else if (p < 0) {
+        t0 = Math.max(t0, q / p);
+      } else {
+        t1 = Math.min(t1, q / p);
+      }
+    }
+    if (t1 - t0 < 1e-6) return null;
+    const clamp = v => Math.max(0, Math.min(1, v));
+    return {
+      x1: clamp(line.x1 + t0 * dx), y1: clamp(line.y1 + t0 * dy),
+      x2: clamp(line.x1 + t1 * dx), y2: clamp(line.y1 + t1 * dy)
+    };
+  }
+
   /**
    * Compute disk packing from tree graph.
    * tree: {nodes: [{id,x,y,r}], edges: [[id,id]]}
@@ -64,7 +90,7 @@ const Packing = (() => {
     });
 
     // Iterative force relaxation (400 iterations)
-    const W = canvasW || 260, H = canvasH || 300;
+    const { cx, cy, half } = paperSquare(canvasW || 260, canvasH || 300);
     for (let it = 0; it < 400; it++) {
       const lr = 0.35 * (1 - it / 400 * 0.65);
       for (let i = 0; i < circles.length; i++) {
@@ -80,10 +106,10 @@ const Packing = (() => {
           }
         }
       }
-      // Boundary clamping
+      // Keep every disk on the paper
       circles.forEach(c => {
-        c.x = Math.max(18 + c.r, Math.min(W - 18 - c.r, c.x));
-        c.y = Math.max(18 + c.r, Math.min(H - 18 - c.r, c.y));
+        c.x = Math.max(cx - half + c.r, Math.min(cx + half - c.r, c.x));
+        c.y = Math.max(cy - half + c.r, Math.min(cy + half - c.r, c.y));
       });
     }
 
@@ -99,8 +125,7 @@ const Packing = (() => {
     const creases = [];
     if (!circles.length) return creases;
 
-    const W = canvasW || 260, H = canvasH || 300;
-    const cx = W / 2, cy = H / 2, sc = Math.min(W, H) * 0.42;
+    const { cx, cy, half: sc } = paperSquare(canvasW || 260, canvasH || 300);
 
     // Phase 0 — Axial creases (center to each leaf circle)
     circles.forEach((c, i) => {
@@ -179,7 +204,9 @@ const Packing = (() => {
       }
     });
 
-    return creases;
+    return creases
+      .map(c => ({ ...c, line: clipToPaper(c.line) }))
+      .filter(c => c.line);
   }
 
   /**

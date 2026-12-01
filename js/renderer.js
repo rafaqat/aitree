@@ -275,11 +275,19 @@ const Renderer = (() => {
     refreshCreaseStyles();
   }
 
-  function setWireframe(on) { showWF = on; }
+  function setWireframe(on) {
+    showWF = on;
+    for (const mesh of [paperFront, paperBack, foldMeshFront, foldMeshBack]) {
+      if (mesh) mesh.material.wireframe = on;
+    }
+  }
+
   function setCreaseLinesVisible(on) {
     showCL = on;
-    if (creaseLinesGroup) creaseLinesGroup.visible = on;
-    if (on) { rebuildCreaseLines(); updateCreaseLinePositions(); }
+    if (foldEdgeLines) foldEdgeLines.visible = on;
+    if (!creaseLinesGroup) return;
+    creaseLinesGroup.visible = on && !foldMeshFront;
+    if (creaseLinesGroup.visible) { rebuildCreaseLines(); updateCreaseLinePositions(); }
   }
 
   // ── FOLD-based face rendering ─────────────────
@@ -344,14 +352,14 @@ const Renderer = (() => {
     geo.computeVertexNormals();
 
     foldMeshFront = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({
-      color: 0xdddddd, side: THREE.FrontSide,
+      color: 0xdddddd, side: THREE.FrontSide, wireframe: showWF,
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
     }));
     foldMeshFront.castShadow = true;
     foldGroup.add(foldMeshFront);
 
     foldMeshBack = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({
-      color: 0xffffff, side: THREE.BackSide,
+      color: 0xffffff, side: THREE.BackSide, wireframe: showWF,
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
     }));
     foldGroup.add(foldMeshBack);
@@ -373,6 +381,7 @@ const Renderer = (() => {
       eg.setAttribute('position', new THREE.Float32BufferAttribute(ep, 3));
       eg.setAttribute('color', new THREE.Float32BufferAttribute(ec, 3));
       foldEdgeLines = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8 }));
+      foldEdgeLines.visible = showCL;
       foldGroup.add(foldEdgeLines);
     }
   }

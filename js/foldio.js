@@ -126,7 +126,7 @@ const FoldIO = (() => {
     });
 
     const fold = {
-      file_spec: '1.2',
+      file_spec: 1.2,
       file_creator: 'Origami Designer (aitree)',
       file_author: '',
       file_title: name || 'Untitled',
@@ -172,6 +172,8 @@ const FoldIO = (() => {
       return null;
     }
 
+    if (!fold || typeof fold !== 'object') return null;
+
     const verts = fold.vertices_coords;
     const edgesV = fold.edges_vertices;
     const assignments = fold.edges_assignment || [];
@@ -185,22 +187,19 @@ const FoldIO = (() => {
 
     for (let i = 0; i < edgesV.length; i++) {
       const asgn = (assignments[i] || 'U').toUpperCase();
-      // Skip boundary and unassigned edges
-      if (asgn === 'B' || asgn === 'U') continue;
+      // Only mountain and valley edges fold. Boundary, flat, unassigned, cut and join edges do not.
+      if (asgn !== 'M' && asgn !== 'V') continue;
 
       const v1 = verts[edgesV[i][0]];
       const v2 = verts[edgesV[i][1]];
       if (!v1 || !v2) continue;
 
-      let type = 'valley';
-      if (asgn === 'M') type = 'mountain';
-      else if (asgn === 'V') type = 'valley';
-      else if (asgn === 'F') type = 'valley'; // flat fold treated as valley
+      const type = asgn === 'M' ? 'mountain' : 'valley';
 
       const foldAngle = angles[i] ? Math.abs(angles[i]) * Math.PI / 180 : Math.PI;
 
       steps.push({
-        id: stepIdx < 26 ? letters[stepIdx] : letters[stepIdx % 26],
+        id: stepIdx < 26 ? letters[stepIdx] : letters[Math.floor(stepIdx / 26) - 1] + letters[stepIdx % 26],
         label: type.charAt(0).toUpperCase() + type.slice(1) + ' fold',
         type,
         line: { x1: v1[0], y1: v1[1], x2: v2[0], y2: v2[1] },

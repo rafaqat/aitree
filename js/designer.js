@@ -22,6 +22,7 @@ const Designer = (() => {
   let hoverSnapped = false;
   let selectedIndex = -1;
   let onChanged = null;
+  let onToolChanged = null;
   let undoStack = [];
 
   const SNAP_RADIUS = 0.045;
@@ -39,7 +40,8 @@ const Designer = (() => {
     canvas.addEventListener('mousemove', onMove);
     canvas.addEventListener('contextmenu', onRightClick);
     canvas.addEventListener('dblclick', onDblClick);
-    window.addEventListener('keydown', onKey);
+    // Capture phase, so a key the editor takes can be kept from the camera's keydown listener.
+    window.addEventListener('keydown', onKey, true);
   }
 
   function resize() {
@@ -49,7 +51,11 @@ const Designer = (() => {
     draw();
   }
 
-  function setTool(t) { tool = t; firstPoint = null; selectedIndex = -1; draw(); }
+  function setTool(t) {
+    tool = t; firstPoint = null; selectedIndex = -1;
+    draw();
+    if (onToolChanged) onToolChanged(t);
+  }
   function getCreases() { return creases; }
 
   function setCreases(c) {
@@ -145,7 +151,7 @@ const Designer = (() => {
 
   function snap(ux, uz) {
     const targets = buildSnapTargets();
-    let best = { x: ux, z: uz };
+    let best = { x: Math.max(0, Math.min(1, ux)), z: Math.max(0, Math.min(1, uz)) };
     let bestDist = SNAP_RADIUS;
     let snapped = false;
 
@@ -272,6 +278,12 @@ const Designer = (() => {
 
   function onKey(e) {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+
+    // S and D also drive the 3D camera. The editor owns them only while the pointer is over it.
+    if (/^[sd]$/i.test(e.key) && !e.ctrlKey && !e.metaKey) {
+      if (!canvas.matches(':hover')) return;
+      e.stopPropagation();
+    }
 
     if (e.key === 'm' || e.key === 'M') { setTool('mountain'); e.preventDefault(); }
     if (e.key === 'v' || e.key === 'V') { setTool('valley'); e.preventDefault(); }
@@ -492,6 +504,7 @@ const Designer = (() => {
   return {
     init, setTool, getCreases, setCreases, resize, draw,
     set onChanged(fn) { onChanged = fn; },
-    get onChanged() { return onChanged; }
+    get onChanged() { return onChanged; },
+    set onToolChanged(fn) { onToolChanged = fn; }
   };
 })();

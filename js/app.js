@@ -12,6 +12,8 @@
   let useGPU = false;
   let gpuAnimating = false;
   let gpuRAF = null;
+  // FOLD face data shown in the 3D view, or null when the grid paper shows the steps.
+  let foldModel = null;
 
   // ── Boot ──────────────────────────────────
 
@@ -78,28 +80,10 @@
     });
     Designer.setCreases(designerCreases);
 
-    // FOLD-based preset: render using face geometry directly
     if (data.isFOLD && data.foldData) {
-      Renderer.clearFOLD();
-      data.foldData.t = 1;
-      Renderer.renderFOLD(data.foldData);
-      // Wire timeline to interpolate flat↔folded
-      StepSequencer.onUpdate = function(globalT) {
-        data.foldData.t = globalT;
-        Renderer.renderFOLD(data.foldData);
-        syncTransportUI(globalT);
-      };
+      foldModel = data.foldData;
+      StepSequencer.setProgress(1);
     } else {
-      // Grid-based preset: use fold engine
-      Renderer.clearFOLD();
-      // Restore default step sequencer callback
-      StepSequencer.onUpdate = function(globalT, activeIdx) {
-        if (!useGPU) {
-          Renderer.setActiveStep(activeIdx);
-          updateFoldCPU(globalT);
-          syncTransportUI(globalT);
-        }
-      };
       loadStepsIntoEngine(data.steps);
     }
     Renderer.showEmpty(false);
@@ -114,6 +98,9 @@
   // ── Engine Loading ───────────────────────
 
   function loadStepsIntoEngine(steps) {
+    foldModel = null;
+    Renderer.clearFOLD();
+
     // Build mesh with fold-line-snapped vertices
     var foldLines = steps.map(function(s) { return s.line; });
     Renderer.rebuildMesh(foldLines);
@@ -226,12 +213,11 @@
 
   function wireToolbar() {
     var buttons = document.querySelectorAll('#draw-toolbar .tb[data-tool]');
+    Designer.onToolChanged = function(tool) {
+      buttons.forEach(function(b) { b.classList.toggle('active', b.dataset.tool === tool); });
+    };
     buttons.forEach(function(btn) {
-      btn.addEventListener('click', function() {
-        buttons.forEach(function(b) { b.classList.remove('active'); });
-        btn.classList.add('active');
-        Designer.setTool(btn.dataset.tool);
-      });
+      btn.addEventListener('click', function() { Designer.setTool(btn.dataset.tool); });
     });
   }
 
@@ -355,11 +341,13 @@
     });
 
     var speed = document.getElementById('speed');
-    speed.addEventListener('input', function() {
+    function applySpeed() {
       var val = parseFloat(speed.value);
       StepSequencer.setSpeed(val);
       document.getElementById('spd-val').textContent = (val / 5).toFixed(1) + 'x';
-    });
+    }
+    speed.addEventListener('input', applySpeed);
+    applySpeed();
   }
 
   // ── View Buttons ──────────────────────────
@@ -374,7 +362,7 @@
     document.getElementById('btn-cl').addEventListener('click', function() {
       clOn = !clOn;
       Renderer.setCreaseLinesVisible(clOn);
-      this.classList.toggle('on', !clOn);
+      this.classList.toggle('on', clOn);
     });
 
     document.getElementById('btn-export').addEventListener('click', exportSVG);
@@ -406,13 +394,17 @@
   // ── Callbacks ─────────────────────────────
 
   function wireCallbacks() {
-    // Step sequencer update (CPU mode only)
     StepSequencer.onUpdate = function(globalT, activeIdx) {
-      if (!useGPU) {
+      if (foldModel) {
+        foldModel.t = globalT;
+        Renderer.renderFOLD(foldModel);
+      } else if (useGPU) {
+        return;
+      } else {
         Renderer.setActiveStep(activeIdx);
         updateFoldCPU(globalT);
-        syncTransportUI(globalT);
       }
+      syncTransportUI(globalT);
     };
 
     // Designer changes
@@ -556,9 +548,7 @@
     TreeGraph.setCircles([]);
     StepSequencer.setSteps([]);
     StepSequencer.renderStepList(document.getElementById('step-list'));
-    syncTransportUI(0);
-    if (!useGPU) updateFoldCPU(0);
-    updateCreaseLines([]);
+    loadStepsIntoEngine([]);
     Renderer.showEmpty(true);
     Designer.setCreases([]);
     updateStats(tree && tree.nodes ? tree.nodes.length : 0, 0, 0, 0);
