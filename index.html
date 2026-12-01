@@ -57,7 +57,7 @@
     <section id="center" class="panel">
       <div id="vp">
         <canvas id="gl"></canvas>
-        <div class="vp-label">3D Fold &middot; drag=orbit &middot; scroll=zoom</div>
+        <div class="vp-label">WASD=rotate &middot; QE=zoom &middot; R=turntable &middot; T=reverse &middot; 1 3 7=views &middot; 5=ortho &middot; 0=home &middot; F=fit</div>
         <div id="step-overlay"></div>
         <div id="empty-msg"><p>select a preset or draw<br>fold lines to begin</p></div>
       </div>
@@ -96,7 +96,13 @@
         <div class="slabel">View</div>
         <button class="bbtn" id="btn-wf">Wireframe</button>
         <button class="bbtn" id="btn-cl">Crease Lines</button>
+      </div>
+
+      <div class="rsec">
+        <div class="slabel">File</div>
         <button class="bbtn" id="btn-export">Export SVG</button>
+        <button class="bbtn" id="btn-export-fold">Export FOLD</button>
+        <button class="bbtn" id="btn-import-fold">Import FOLD</button>
       </div>
 
       <div class="rsec">
@@ -124,12 +130,14 @@
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 
   <!-- App modules (dependency order) -->
+  <script src="js/gpusolver.js"></script>
   <script src="js/folder.js"></script>
   <script src="js/validator.js"></script>
   <script src="js/renderer.js"></script>
   <script src="js/steps.js"></script>
   <script src="js/presets.js"></script>
   <script src="js/packing.js"></script>
+  <script src="js/foldio.js"></script>
   <script src="js/treegraph.js"></script>
   <script src="js/designer.js"></script>
   <script src="js/app.js"></script>

@@ -6,6 +6,7 @@
  */
 const Validator = (() => {
   const EPS = 1e-6;
+  const VERTEX_EPS = 1e-3;
 
   /**
    * Find all interior vertices (points where 3+ crease lines meet).
@@ -13,10 +14,39 @@ const Validator = (() => {
    * Returns array of {x, z, creases: [indices]}
    */
   function findVertices(creases) {
-    const vtxMap = new Map(); // "x,z" → {x, z, creaseIndices: Set}
+    const vtxMap = new Map(); // "x,z" → {x, z, rays: []}
 
     function key(x, z) {
       return Math.round(x * 1000) + ',' + Math.round(z * 1000);
+    }
+
+    function ensureVertex(x, z) {
+      const k = key(x, z);
+      if (!vtxMap.has(k)) vtxMap.set(k, { x, z, rays: [] });
+      return vtxMap.get(k);
+    }
+
+    function samePoint(x1, z1, x2, z2) {
+      return Math.abs(x1 - x2) < VERTEX_EPS && Math.abs(z1 - z2) < VERTEX_EPS;
+    }
+
+    function pointOnSegmentInterior(x, z, line) {
+      if (samePoint(x, z, line.x1, line.y1) || samePoint(x, z, line.x2, line.y2)) return false;
+      const cross = (line.x2 - line.x1) * (z - line.y1) - (line.y2 - line.y1) * (x - line.x1);
+      if (Math.abs(cross) > VERTEX_EPS) return false;
+      const minX = Math.min(line.x1, line.x2) - VERTEX_EPS;
+      const maxX = Math.max(line.x1, line.x2) + VERTEX_EPS;
+      const minZ = Math.min(line.y1, line.y2) - VERTEX_EPS;
+      const maxZ = Math.max(line.y1, line.y2) + VERTEX_EPS;
+      return x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+    }
+
+    function pushRay(vertex, targetX, targetZ, creaseIndex, type) {
+      vertex.rays.push({
+        creaseIndex,
+        type,
+        angle: Math.atan2(targetZ - vertex.z, targetX - vertex.x)
+      });
     }
 
     creases.forEach((c, i) => {
@@ -25,9 +55,7 @@ const Validator = (() => {
         { x: c.line.x2, z: c.line.y2 }
       ];
       for (const p of pts) {
-        const k = key(p.x, p.z);
-        if (!vtxMap.has(k)) vtxMap.set(k, { x: p.x, z: p.z, creaseIndices: new Set() });
-        vtxMap.get(k).creaseIndices.add(i);
+        ensureVertex(p.x, p.z);
       }
     });
 
@@ -36,17 +64,28 @@ const Validator = (() => {
       for (let j = i + 1; j < creases.length; j++) {
         const pt = lineIntersect(creases[i].line, creases[j].line);
         if (pt) {
-          const k = key(pt.x, pt.z);
-          if (!vtxMap.has(k)) vtxMap.set(k, { x: pt.x, z: pt.z, creaseIndices: new Set() });
-          vtxMap.get(k).creaseIndices.add(i);
-          vtxMap.get(k).creaseIndices.add(j);
+          ensureVertex(pt.x, pt.z);
         }
       }
     }
 
-    // Interior vertices have 3+ creases AND are inside the paper [0,1]
+    // Convert candidate points into vertex ray data.
+    for (const vertex of vtxMap.values()) {
+      creases.forEach((c, i) => {
+        if (samePoint(vertex.x, vertex.z, c.line.x1, c.line.y1)) {
+          pushRay(vertex, c.line.x2, c.line.y2, i, c.type);
+        } else if (samePoint(vertex.x, vertex.z, c.line.x2, c.line.y2)) {
+          pushRay(vertex, c.line.x1, c.line.y1, i, c.type);
+        } else if (pointOnSegmentInterior(vertex.x, vertex.z, c.line)) {
+          pushRay(vertex, c.line.x1, c.line.y1, i, c.type);
+          pushRay(vertex, c.line.x2, c.line.y2, i, c.type);
+        }
+      });
+    }
+
+    // Interior vertices have 3+ incident crease rays and lie inside the paper.
     return Array.from(vtxMap.values()).filter(v =>
-      v.creaseIndices.size >= 3 && v.x > EPS && v.x < 1 - EPS && v.z > EPS && v.z < 1 - EPS
+      v.rays.length >= 3 && v.x > EPS && v.x < 1 - EPS && v.z > EPS && v.z < 1 - EPS
     );
   }
 
@@ -73,20 +112,9 @@ const Validator = (() => {
     if (vertices.length === 0) return 'warn'; // no interior vertices to check
 
     for (const vtx of vertices) {
-      const indices = Array.from(vtx.creaseIndices);
-      // Compute angles of each crease line relative to vertex
-      const angles = [];
-      for (const ci of indices) {
-        const c = creases[ci];
-        // Direction away from vertex
-        let dx, dz;
-        if (Math.abs(c.line.x1 - vtx.x) < 0.01 && Math.abs(c.line.y1 - vtx.z) < 0.01) {
-          dx = c.line.x2 - vtx.x; dz = c.line.y2 - vtx.z;
-        } else {
-          dx = c.line.x1 - vtx.x; dz = c.line.y1 - vtx.z;
-        }
-        angles.push(Math.atan2(dz, dx));
-      }
+      if (vtx.rays.length % 2 !== 0) return 'fail';
+
+      const angles = vtx.rays.map(ray => ray.angle);
       angles.sort((a, b) => a - b);
 
       // Compute sector angles
@@ -105,7 +133,7 @@ const Validator = (() => {
         else oddSum += sectors[i];
       }
 
-      if (Math.abs(oddSum - Math.PI) > 0.1 || Math.abs(evenSum - Math.PI) > 0.1) {
+      if (Math.abs(oddSum - Math.PI) > 0.01 || Math.abs(evenSum - Math.PI) > 0.01) {
         return 'fail';
       }
     }
@@ -123,10 +151,9 @@ const Validator = (() => {
 
     for (const vtx of vertices) {
       let m = 0, v = 0;
-      for (const ci of vtx.creaseIndices) {
-        const type = creases[ci].type;
-        if (type === 'mountain') m++;
-        else if (type === 'valley') v++;
+      for (const ray of vtx.rays) {
+        if (ray.type === 'mountain') m++;
+        else if (ray.type === 'valley') v++;
       }
       if (m + v > 0 && Math.abs(m - v) !== 2) return 'fail';
     }
@@ -154,6 +181,14 @@ const Validator = (() => {
   function checkTreeFeasibility(tree) {
     if (!tree || !tree.nodes || tree.nodes.length < 2) return 'fail';
     if (!tree.edges || tree.edges.length < 1) return 'fail';
+    if (tree.edges.length !== tree.nodes.length - 1) return 'fail';
+
+    const nodeIds = new Set(tree.nodes.map(n => n.id));
+    for (const edge of tree.edges) {
+      if (!Array.isArray(edge) || edge.length !== 2) return 'fail';
+      if (edge[0] === edge[1]) return 'fail';
+      if (!nodeIds.has(edge[0]) || !nodeIds.has(edge[1])) return 'fail';
+    }
 
     // BFS connectivity check
     const adj = new Map();

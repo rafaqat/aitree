@@ -48,8 +48,13 @@ const StepSequencer = (() => {
   }
 
   function prev() {
+    if (!steps.length) return;
     const idx = FoldEngine.activeStepIndex(steps, globalT);
-    const target = Math.max(0, idx - 1);
+    const target = idx - 1;
+    if (target < 0) {
+      reset();
+      return;
+    }
     jumpTo(target);
   }
 

@@ -194,7 +194,8 @@ const Packing = (() => {
       label: c.label,
       type: c.type === 'axial' ? 'valley' : c.type,
       line: { ...c.line },
-      angle: (c.foldAngle || Math.PI) * (180 / Math.PI)
+      angle: 180,
+      foldAngle: c.foldAngle || Math.PI
     }));
   }
 

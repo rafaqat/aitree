@@ -1,27 +1,36 @@
 /**
  * app.js — Boot, wiring, global state
  *
- * Connects all modules: Designer, TreeGraph, Packing, Presets,
- * StepSequencer, FoldEngine, Validator, Renderer.
+ * Uses GPUSolver for physics-based simultaneous folding.
+ * Falls back to FoldEngine (virtual UV) if GPU not available.
  */
 (function() {
   'use strict';
 
-  let currentMode = 'draw'; // 'draw' | 'tree'
+  let currentMode = 'draw';
   let wfOn = false, clOn = true;
-
-  // No longer needed — sequential engine computes on the fly
+  let useGPU = false;
+  let gpuAnimating = false;
+  let gpuRAF = null;
 
   // ── Boot ──────────────────────────────────
 
   window.addEventListener('DOMContentLoaded', function() {
-    // Wait for Three.js to be available
     if (typeof THREE === 'undefined') {
-      document.getElementById('empty-msg').textContent = 'Failed to load Three.js. Check connection.';
+      document.getElementById('empty-msg').textContent = 'Failed to load Three.js.';
       return;
     }
 
-    Renderer.init();
+    try { Renderer.init(); } catch(e) { console.error('Renderer init failed:', e); }
+
+    // Try to init GPU solver (optional — fails gracefully)
+    try {
+      useGPU = GPUSolver.init(Renderer.getRenderer());
+    } catch(e) {
+      useGPU = false;
+      console.warn('GPU solver unavailable:', e.message);
+    }
+
     Designer.init(document.getElementById('draw-canvas'));
     TreeGraph.init(document.getElementById('tree-canvas'));
 
@@ -34,16 +43,15 @@
     wireViewButtons();
     wireCallbacks();
 
-    // Load crane by default after a short delay
-    setTimeout(function() { loadPreset('crane'); }, 300);
+    setTimeout(function() { loadPreset('crane-fold'); }, 300);
   });
 
   // ── Presets ───────────────────────────────
 
   function wirePresets() {
-    const sel = document.getElementById('preset-select');
+    var sel = document.getElementById('preset-select');
     Presets.getList().forEach(function(p) {
-      const opt = document.createElement('option');
+      var opt = document.createElement('option');
       opt.value = p.key;
       opt.textContent = p.name;
       sel.appendChild(opt);
@@ -54,71 +62,162 @@
   }
 
   function loadPreset(key) {
-    const data = Presets.load(key);
+    var data = Presets.load(key);
     if (!data) return;
 
-    // Update preset dropdown
     document.getElementById('preset-select').value = key;
-
-    // Load steps into sequencer
     StepSequencer.setSteps(data.steps);
     StepSequencer.renderStepList(document.getElementById('step-list'));
-    syncTransportUI(0);
 
-    // Load tree data into tree graph
-    TreeGraph.setTree(data.tree);
+    if (data.tree && data.tree.nodes && data.tree.nodes.length) {
+      TreeGraph.setTree(data.tree);
+    }
 
-    // Set creases for designer view
     var designerCreases = data.steps.map(function(s) {
       return { line: s.line, type: s.type, stepId: s.id };
     });
     Designer.setCreases(designerCreases);
 
-    // Rebuild mesh with fold-line-snapped vertices, then fold
-    rebuildAndFold(data.steps, 0);
+    // FOLD-based preset: render using face geometry directly
+    if (data.isFOLD && data.foldData) {
+      Renderer.clearFOLD();
+      data.foldData.t = 1;
+      Renderer.renderFOLD(data.foldData);
+      // Wire timeline to interpolate flat↔folded
+      StepSequencer.onUpdate = function(globalT) {
+        data.foldData.t = globalT;
+        Renderer.renderFOLD(data.foldData);
+        syncTransportUI(globalT);
+      };
+    } else {
+      // Grid-based preset: use fold engine
+      Renderer.clearFOLD();
+      // Restore default step sequencer callback
+      StepSequencer.onUpdate = function(globalT, activeIdx) {
+        if (!useGPU) {
+          Renderer.setActiveStep(activeIdx);
+          updateFoldCPU(globalT);
+          syncTransportUI(globalT);
+        }
+      };
+      loadStepsIntoEngine(data.steps);
+    }
     Renderer.showEmpty(false);
 
-    // Validate
     runValidation(designerCreases, [], data.tree);
+    updateStats(
+      data.foldData ? data.foldData.vertices.length : data.tree.nodes.length,
+      0, data.steps.length, data.steps.length
+    );
+  }
 
-    // Update stats
-    updateStats(data.tree.nodes.length, 0, data.steps.length, data.steps.length);
+  // ── Engine Loading ───────────────────────
+
+  function loadStepsIntoEngine(steps) {
+    // Build mesh with fold-line-snapped vertices
+    var foldLines = steps.map(function(s) { return s.line; });
+    Renderer.rebuildMesh(foldLines);
+
+    if (useGPU) {
+      loadGPUSolver(steps);
+    } else {
+      // CPU fallback — update fold at 0
+      updateFoldCPU(0);
+    }
+    updateCreaseLines(steps);
+    syncTransportUI(0);
+  }
+
+  function loadGPUSolver(steps) {
+    var baseMesh = Renderer.getBaseMesh();
+    var verts = baseMesh.vertices;
+    var subdivisions = baseMesh.subdivisions;
+
+    // Build edges from grid
+    var edges = GPUSolver.buildEdgesFromGrid(subdivisions);
+
+    // Build crease info (which edges are fold creases + target angles)
+    // For now we just load the mesh topology — the GPU solver
+    // enforces distance constraints which keeps the paper rigid
+    GPUSolver.loadMesh({
+      vertices: verts.map(function(v) { return { x: v.x, y: 0, z: v.z }; }),
+      edges: edges,
+      creases: steps
+    });
+
+    GPUSolver.setCreasePercent(0);
+    stopGPUAnimation();
+  }
+
+  // ── GPU Animation Loop ──────────────────
+
+  function startGPUAnimation() {
+    if (gpuAnimating) return;
+    gpuAnimating = true;
+
+    function tick() {
+      if (!gpuAnimating) return;
+
+      // Run multiple solver steps per frame for convergence
+      for (var i = 0; i < 8; i++) {
+        var positions = GPUSolver.step();
+        if (positions) {
+          Renderer.updatePaper(positions);
+        }
+      }
+
+      var pct = GPUSolver.getCreasePercent();
+      syncTransportUI(pct);
+
+      gpuRAF = requestAnimationFrame(tick);
+    }
+    gpuRAF = requestAnimationFrame(tick);
+  }
+
+  function stopGPUAnimation() {
+    gpuAnimating = false;
+    if (gpuRAF) {
+      cancelAnimationFrame(gpuRAF);
+      gpuRAF = null;
+    }
+  }
+
+  // ── CPU Fallback ────────────────────────
+
+  function updateFoldCPU(globalT) {
+    var baseMesh = Renderer.getBaseMesh();
+    var steps = StepSequencer.getSteps();
+    var folded = FoldEngine.computeFoldState(baseMesh, steps, globalT);
+    Renderer.updatePaper(folded);
   }
 
   // ── Mode Switching ────────────────────────
 
   function wireMode() {
-    var btnDraw = document.getElementById('mode-draw');
-    var btnTree = document.getElementById('mode-tree');
-
-    btnDraw.addEventListener('click', function() { setMode('draw'); });
-    btnTree.addEventListener('click', function() { setMode('tree'); });
+    document.getElementById('mode-draw').addEventListener('click', function() { setMode('draw'); });
+    document.getElementById('mode-tree').addEventListener('click', function() { setMode('tree'); });
   }
 
   function setMode(mode) {
     currentMode = mode;
     var btnDraw = document.getElementById('mode-draw');
     var btnTree = document.getElementById('mode-tree');
-    var drawToolbar = document.getElementById('draw-toolbar');
-    var treeToolbar = document.getElementById('tree-toolbar');
-    var drawCanvas = document.getElementById('draw-canvas');
-    var treeCanvas = document.getElementById('tree-canvas');
 
     if (mode === 'draw') {
       btnDraw.classList.add('active');
       btnTree.classList.remove('active');
-      drawToolbar.style.display = '';
-      treeToolbar.style.display = 'none';
-      drawCanvas.style.display = '';
-      treeCanvas.style.display = 'none';
+      document.getElementById('draw-toolbar').style.display = '';
+      document.getElementById('tree-toolbar').style.display = 'none';
+      document.getElementById('draw-canvas').style.display = '';
+      document.getElementById('tree-canvas').style.display = 'none';
       Designer.resize();
     } else {
       btnTree.classList.add('active');
       btnDraw.classList.remove('active');
-      drawToolbar.style.display = 'none';
-      treeToolbar.style.display = '';
-      drawCanvas.style.display = 'none';
-      treeCanvas.style.display = '';
+      document.getElementById('draw-toolbar').style.display = 'none';
+      document.getElementById('tree-toolbar').style.display = '';
+      document.getElementById('draw-canvas').style.display = 'none';
+      document.getElementById('tree-canvas').style.display = '';
       TreeGraph.resize();
     }
   }
@@ -159,17 +258,85 @@
 
   function wireTransport() {
     document.getElementById('btn-prev').addEventListener('click', function() {
-      StepSequencer.prev();
+      if (useGPU) {
+        var pct = Math.max(0, GPUSolver.getCreasePercent() - 0.1);
+        GPUSolver.setCreasePercent(pct);
+        startGPUAnimation();
+        setTimeout(stopGPUAnimation, 500);
+      } else {
+        StepSequencer.prev();
+      }
     });
+
     document.getElementById('btn-play').addEventListener('click', function() {
-      StepSequencer.togglePlay();
-      var btn = document.getElementById('btn-play');
-      btn.textContent = StepSequencer.isPlaying() ? 'Pause' : 'Play';
-      btn.classList.toggle('on', StepSequencer.isPlaying());
+      if (useGPU) {
+        if (gpuAnimating) {
+          stopGPUAnimation();
+        } else {
+          // Animate creasePercent from current to 1
+          animateGPUFold();
+        }
+        var btn = document.getElementById('btn-play');
+        btn.textContent = gpuAnimating ? 'Pause' : 'Play';
+        btn.classList.toggle('on', gpuAnimating);
+      } else {
+        StepSequencer.togglePlay();
+        var btn = document.getElementById('btn-play');
+        btn.textContent = StepSequencer.isPlaying() ? 'Pause' : 'Play';
+        btn.classList.toggle('on', StepSequencer.isPlaying());
+      }
     });
+
     document.getElementById('btn-next').addEventListener('click', function() {
-      StepSequencer.next();
+      if (useGPU) {
+        var pct = Math.min(1, GPUSolver.getCreasePercent() + 0.1);
+        GPUSolver.setCreasePercent(pct);
+        startGPUAnimation();
+        setTimeout(stopGPUAnimation, 500);
+      } else {
+        StepSequencer.next();
+      }
     });
+  }
+
+  function animateGPUFold() {
+    var speed = parseFloat(document.getElementById('speed').value) / 5;
+    gpuAnimating = true;
+
+    function tick() {
+      if (!gpuAnimating) return;
+
+      var pct = GPUSolver.getCreasePercent();
+      pct += 0.002 * speed;
+
+      if (pct >= 1) {
+        pct = 1;
+        GPUSolver.setCreasePercent(pct);
+        // Run final convergence steps
+        for (var i = 0; i < 20; i++) {
+          var positions = GPUSolver.step();
+          if (positions) Renderer.updatePaper(positions);
+        }
+        stopGPUAnimation();
+        syncTransportUI(1);
+        var btn = document.getElementById('btn-play');
+        btn.textContent = 'Play';
+        btn.classList.remove('on');
+        return;
+      }
+
+      GPUSolver.setCreasePercent(pct);
+
+      for (var j = 0; j < 6; j++) {
+        var positions = GPUSolver.step();
+        if (positions) Renderer.updatePaper(positions);
+      }
+
+      syncTransportUI(pct);
+      gpuRAF = requestAnimationFrame(tick);
+    }
+
+    gpuRAF = requestAnimationFrame(tick);
   }
 
   // ── Sliders ───────────────────────────────
@@ -177,7 +344,14 @@
   function wireSliders() {
     var timeline = document.getElementById('timeline');
     timeline.addEventListener('input', function() {
-      StepSequencer.setProgress(parseFloat(timeline.value) / 1000);
+      var val = parseFloat(timeline.value) / 1000;
+      if (useGPU) {
+        GPUSolver.setCreasePercent(val);
+        startGPUAnimation();
+        setTimeout(stopGPUAnimation, 300);
+      } else {
+        StepSequencer.setProgress(val);
+      }
     });
 
     var speed = document.getElementById('speed');
@@ -204,21 +378,47 @@
     });
 
     document.getElementById('btn-export').addEventListener('click', exportSVG);
+
+    document.getElementById('btn-export-fold').addEventListener('click', function() {
+      var steps = StepSequencer.getSteps();
+      if (!steps.length) return;
+      FoldIO.downloadFOLD(steps, 'origami');
+    });
+
+    document.getElementById('btn-import-fold').addEventListener('click', function() {
+      FoldIO.openFOLDFile().then(function(data) {
+        if (!data || !data.steps.length) return;
+        StepSequencer.setSteps(data.steps);
+        StepSequencer.renderStepList(document.getElementById('step-list'));
+
+        var designerCreases = data.steps.map(function(s) {
+          return { line: { ...s.line }, type: s.type, stepId: s.id };
+        });
+        Designer.setCreases(designerCreases);
+        loadStepsIntoEngine(data.steps);
+        Renderer.showEmpty(false);
+        runValidation(designerCreases, [], null);
+        updateStats(0, 0, data.steps.length, data.steps.length);
+      });
+    });
   }
 
   // ── Callbacks ─────────────────────────────
 
   function wireCallbacks() {
-    // Step sequencer update → fold + UI
+    // Step sequencer update (CPU mode only)
     StepSequencer.onUpdate = function(globalT, activeIdx) {
-      Renderer.setActiveStep(activeIdx);
-      updateFold(globalT);
-      syncTransportUI(globalT);
+      if (!useGPU) {
+        Renderer.setActiveStep(activeIdx);
+        updateFoldCPU(globalT);
+        syncTransportUI(globalT);
+      }
     };
 
-    // Designer changes → update 3D + validation
+    // Designer changes
     Designer.onChanged = function(creases) {
-      var steps = creases.map(function(c, i) {
+      var subdivided = FoldIO.subdivideCrossings(creases);
+      var steps = subdivided.map(function(c, i) {
         return {
           id: stepIdForIndex(i),
           label: c.type + ' fold',
@@ -230,14 +430,13 @@
       });
       StepSequencer.setSteps(steps);
       StepSequencer.renderStepList(document.getElementById('step-list'));
-      syncTransportUI(0);
-      rebuildAndFold(steps, 0);
-      runValidation(creases, [], null);
-      updateStats(0, 0, creases.length, steps.length);
+      loadStepsIntoEngine(steps);
+      runValidation(subdivided, [], null);
+      updateStats(0, 0, subdivided.length, steps.length);
       Renderer.showEmpty(steps.length === 0);
     };
 
-    // Tree graph changes → run validation
+    // Tree graph changes
     TreeGraph.onChanged = function(tree) {
       runValidation([], [], tree);
       clearComputedTreeOutput(tree);
@@ -251,31 +450,11 @@
     });
   }
 
-  // ── Core Update Functions ─────────────────
-
-  /**
-   * Rebuild the mesh with vertices snapped to fold lines,
-   * then recompute the fold. Call when steps change.
-   */
-  function rebuildAndFold(steps, globalT) {
-    var foldLines = steps.map(function(s) { return s.line; });
-    Renderer.rebuildMesh(foldLines);
-    updateFold(globalT || 0);
-    updateCreaseLines(steps);
-  }
-
-  function updateFold(globalT) {
-    var baseMesh = Renderer.getBaseMesh();
-    var steps = StepSequencer.getSteps();
-    var folded = FoldEngine.computeFoldState(baseMesh, steps, globalT);
-    Renderer.updatePaper(folded);
-  }
+  // ── Shared Helpers ───────────────────────
 
   function updateCreaseLines(steps) {
-    Renderer.updateCreaseLines(
-      steps,
-      FoldEngine.activeStepIndex(steps, StepSequencer.getProgress())
-    );
+    var progress = useGPU ? GPUSolver.getCreasePercent() : StepSequencer.getProgress();
+    Renderer.updateCreaseLines(steps, FoldEngine.activeStepIndex(steps, progress));
   }
 
   function computeFromTree() {
@@ -289,24 +468,19 @@
 
     var treeCanvas = document.getElementById('tree-canvas');
     var result = Packing.compute(tree, treeCanvas.width, treeCanvas.height);
-
-    // Show disk packing circles on tree canvas
     TreeGraph.setCircles(result.circles);
 
-    // Load computed steps
     StepSequencer.setSteps(result.steps);
     StepSequencer.renderStepList(document.getElementById('step-list'));
-    syncTransportUI(0);
-    rebuildAndFold(result.steps, 0);
-    Renderer.showEmpty(result.steps.length === 0);
 
-    // Update designer with computed creases
     var designerCreases = result.steps.map(function(s) {
       return { line: s.line, type: s.type, stepId: s.id };
     });
     Designer.setCreases(designerCreases);
 
-    // Validate
+    loadStepsIntoEngine(result.steps);
+    Renderer.showEmpty(result.steps.length === 0);
+
     var creaseLines = result.creases.map(function(c) {
       return { line: c.line, type: c.type };
     });
@@ -348,17 +522,17 @@
     var letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     var id = '';
     var value = index;
-
     do {
       id = letters[value % 26] + id;
       value = Math.floor(value / 26) - 1;
     } while (value >= 0);
-
     return id;
   }
 
   function syncTransportUI(globalT) {
-    if (typeof globalT !== 'number') globalT = StepSequencer.getProgress();
+    if (typeof globalT !== 'number') {
+      globalT = useGPU ? GPUSolver.getCreasePercent() : StepSequencer.getProgress();
+    }
 
     StepSequencer.updateStepList(globalT);
     StepSequencer.updateOverlay(globalT);
@@ -369,10 +543,12 @@
     var pct = document.getElementById('pct');
     if (pct) pct.textContent = Math.round(globalT * 100) + '%';
 
-    var btn = document.getElementById('btn-play');
-    if (btn) {
-      btn.textContent = StepSequencer.isPlaying() ? 'Pause' : 'Play';
-      btn.classList.toggle('on', StepSequencer.isPlaying());
+    if (!useGPU) {
+      var btn = document.getElementById('btn-play');
+      if (btn) {
+        btn.textContent = StepSequencer.isPlaying() ? 'Pause' : 'Play';
+        btn.classList.toggle('on', StepSequencer.isPlaying());
+      }
     }
   }
 
@@ -381,7 +557,7 @@
     StepSequencer.setSteps([]);
     StepSequencer.renderStepList(document.getElementById('step-list'));
     syncTransportUI(0);
-    updateFold(0);
+    if (!useGPU) updateFoldCPU(0);
     updateCreaseLines([]);
     Renderer.showEmpty(true);
     Designer.setCreases([]);
@@ -400,14 +576,14 @@
     parts.push('<rect width="' + W + '" height="' + H + '" fill="#faf8f0" stroke="#bbb" stroke-width="0.5"/>');
 
     steps.forEach(function(s) {
-      var col = s.type === 'mountain' ? '#cc4444' : s.type === 'valley' ? '#4466cc' : '#88aacc';
+      var col = s.type === 'mountain' ? '#dc143c' : s.type === 'valley' ? '#4169e1' : '#d3d3d3';
       var dash = s.type === 'valley' ? ' stroke-dasharray="4,2"' : '';
       var x1 = (s.line.x1 * (W - 40) + 20).toFixed(1);
       var y1 = (s.line.y1 * (H - 40) + 20).toFixed(1);
       var x2 = (s.line.x2 * (W - 40) + 20).toFixed(1);
       var y2 = (s.line.y2 * (H - 40) + 20).toFixed(1);
       parts.push('<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 +
-        '" stroke="' + col + '" stroke-width="0.8"' + dash + '/>');
+        '" stroke="' + col + '" stroke-width="1"' + dash + '/>');
     });
 
     parts.push('</svg>');
