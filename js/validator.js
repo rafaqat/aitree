@@ -169,7 +169,7 @@ const Validator = (() => {
       for (let j = i + 1; j < circles.length; j++) {
         const ci = circles[i], cj = circles[j];
         const d = Math.hypot(ci.x - cj.x, ci.y - cj.y);
-        if (d < ci.r + cj.r - 3) return 'fail';
+        if (d < (ci.r + cj.r) * 0.999) return 'fail';
       }
     }
     return 'pass';
@@ -226,5 +226,42 @@ const Validator = (() => {
     };
   }
 
-  return { validate };
+  /**
+   * Exact flat-foldability checks on a crease graph.
+   * model: { vertices: [[x,y]], edges: [[i,j]], assignments: ['M'|'V'|'F'|'B'] }
+   * Checks every vertex that is not on the paper boundary and has a folded crease.
+   */
+  function validateModel(model) {
+    const incident = model.vertices.map(() => []);
+    model.edges.forEach((e, i) => {
+      incident[e[0]].push({ other: e[1], assignment: model.assignments[i] });
+      incident[e[1]].push({ other: e[0], assignment: model.assignments[i] });
+    });
+
+    let kawasaki = 'pass', maekawa = 'pass';
+    incident.forEach((list, v) => {
+      if (list.some(e => e.assignment === 'B')) return;
+      const folds = list.filter(e => e.assignment === 'M' || e.assignment === 'V');
+      if (!folds.length) return;
+
+      const mountains = folds.filter(e => e.assignment === 'M').length;
+      if (Math.abs(2 * mountains - folds.length) !== 2) maekawa = 'fail';
+
+      const [x, y] = model.vertices[v];
+      const angles = folds
+        .map(e => Math.atan2(model.vertices[e.other][1] - y, model.vertices[e.other][0] - x))
+        .sort((a, b) => a - b);
+      let even = 0;
+      for (let i = 0; i < angles.length; i += 2) {
+        const next = i + 1 < angles.length ? angles[i + 1] : angles[0] + 2 * Math.PI;
+        even += next - angles[i];
+      }
+      if (angles.length % 2 !== 0 || Math.abs(even - Math.PI) > EPS) kawasaki = 'fail';
+    });
+    return { kawasaki, maekawa };
+  }
+
+  return { validate, validateModel };
 })();
+
+if (typeof module !== 'undefined') module.exports = Validator;
