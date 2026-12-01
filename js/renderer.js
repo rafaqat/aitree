@@ -305,14 +305,16 @@ const Renderer = (() => {
 
     const verts = foldData.vertices;
     const faces = foldData.faces;
-    const folded = foldData.foldedCoords;
+    const folded = foldData.displayCoords || foldData.foldedCoords;
     const t = foldData.t !== undefined ? foldData.t : 1;
     if (!verts || !faces || !faces.length) return;
+    // Three components are a real folded position: (x, height, z).
+    const spatial = !!(folded && folded.length && folded[0].length === 3);
 
     // Compute body centerline from folded coords to derive wing height
     // The crane body runs roughly from min-Y to max-Y in the folded projection
     let centerX = 0, centerZ = 0;
-    if (folded && folded.length) {
+    if (folded && folded.length && !spatial) {
       for (let i = 0; i < folded.length; i++) {
         centerX += folded[i][0]; centerZ += folded[i][1];
       }
@@ -323,6 +325,15 @@ const Renderer = (() => {
     const positions = [];
     for (let i = 0; i < verts.length; i++) {
       const flat = verts[i];
+      if (spatial) {
+        const f = folded[i];
+        positions.push(
+          (flat[0] * (1 - t) + f[0] * t - 0.5) * 2,
+          f[1] * t * 2,
+          (flat[1] * (1 - t) + f[2] * t - 0.5) * 2
+        );
+        continue;
+      }
       const f3d = folded && folded[i] ? folded[i] : flat;
       const fx = flat[0] * (1 - t) + f3d[0] * t;
       const fz = flat[1] * (1 - t) + f3d[1] * t;
