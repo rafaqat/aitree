@@ -18,6 +18,7 @@ const TreeMethod = (() => {
   // so one tolerance decides every "same point" and "on the line" question.
   const EPS = 1e-9;
   const ROOMY_GAP = 1e-3;
+  const SIBLING_SNAP = 0.05;
   const DISPLAY_GAP = 0.004;
 
   const RIDGE = { kind: 'ridge' }, TOP = { kind: 'top' }, BOTTOM = { kind: 'bottom' }, PAPER = { kind: 'paper' };
@@ -705,12 +706,40 @@ const TreeMethod = (() => {
 
   // ── Pipeline ──────────────────────────────────
 
+  /**
+   * Extension per leaf that makes near-equal sibling leaf edges equal.
+   * Limbs drawn by hand to be equal differ by a few percent. The corner bisectors
+   * then miss each other by as much, and the pattern gets a knot of creases too
+   * small to fold where one vertex was meant.
+   */
+  function siblingSnap(topo, drawn) {
+    const { leaves, adj } = topo, snap = leaves.map(() => 0);
+    const length = i => drawn.D[leaves[i]][adj[leaves[i]][0]];
+    const byStem = new Map();
+    leaves.forEach((k, i) => {
+      const stem = adj[k][0];
+      if (!byStem.has(stem)) byStem.set(stem, []);
+      byStem.get(stem).push(i);
+    });
+    for (const group of byStem.values()) {
+      group.sort((a, b) => length(b) - length(a));
+      let target = length(group[0]);
+      for (const i of group) {
+        if (length(i) >= target * (1 - SIBLING_SNAP)) snap[i] = target - length(i);
+        else target = length(i);
+      }
+    }
+    return snap;
+  }
+
   function build(parsed, debug) {
     const { ids, pos, nbrs } = parsed;
     const topo = topology(pos, nbrs), drawn = metric(topo, pos);
     const leaves = topo.leaves;
-    const { delta, pts } = solveCorners(leaves.map(a => leaves.map(b => drawn.D[a][b])));
-    const paper = fitPaper(pts), scale = 1 / paper.W;
+    const snap = siblingSnap(topo, drawn);
+    const solved = solveCorners(leaves.map((a, i) => leaves.map((b, j) => drawn.D[a][b] + (i === j ? 0 : snap[i] + snap[j]))));
+    const delta = solved.delta.map((d, i) => d + snap[i]);
+    const paper = fitPaper(solved.pts), scale = 1 / paper.W;
 
     // The plan keeps every edge as long as its tree length: an extended leaf moves outward.
     const plan = pos.map(p => p.slice());
