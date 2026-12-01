@@ -7,7 +7,7 @@
 const TreeGraph = (() => {
   let canvas, ctx;
   let tree = { nodes: [], edges: [] };
-  let circles = []; // disk packing overlay
+  let circles = []; // leaf circles of the computed pattern, in paper units
   let mode = 'add';
   let dragNode = null, edgeFrom = null;
   let onChanged = null;
@@ -157,12 +157,20 @@ const TreeGraph = (() => {
     for (let x = 0; x < W; x += 20) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
     for (let y = 0; y < H; y += 20) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
 
-    // Disk packing circles
-    circles.forEach(c => {
-      ctx.strokeStyle = 'rgba(200,240,160,0.09)';
-      ctx.lineWidth = 0.5;
-      ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.stroke();
-    });
+    // Paper square with the leaf circles of the computed pattern
+    if (circles.length) {
+      const side = Math.min(W, H) * 0.84, left = (W - side) / 2, top = (H - side) / 2;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(200,240,160,0.3)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(left, top, side, side);
+      ctx.beginPath(); ctx.rect(left, top, side, side); ctx.clip();
+      ctx.strokeStyle = 'rgba(200,240,160,0.22)';
+      circles.forEach(c => {
+        ctx.beginPath(); ctx.arc(left + c.x * side, top + c.y * side, c.r * side, 0, Math.PI * 2); ctx.stroke();
+      });
+      ctx.restore();
+    }
 
     // Edges
     tree.edges.forEach(e => {

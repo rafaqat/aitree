@@ -458,26 +458,52 @@
       return;
     }
 
-    var treeCanvas = document.getElementById('tree-canvas');
-    var result = Packing.compute(tree, treeCanvas.width, treeCanvas.height);
-    TreeGraph.setCircles(result.circles);
+    var result = TreeMethod.compute(tree);
+    if (!result.ok) {
+      clearComputedTreeOutput(tree);
+      setDot('v-tree', 'fail');
+      return;
+    }
+    TreeGraph.setCircles(result.leaves);
 
-    StepSequencer.setSteps(result.steps);
+    var steps = result.creases
+      .filter(function(c) { return c.type !== 'flat'; })
+      .map(function(c, i) {
+        return {
+          id: stepIdForIndex(i),
+          label: c.type + ' ' + c.kind,
+          type: c.type,
+          line: c.line,
+          angle: 180,
+          foldAngle: Math.PI
+        };
+      });
+    StepSequencer.setSteps(steps);
     StepSequencer.renderStepList(document.getElementById('step-list'));
-
-    var designerCreases = result.steps.map(function(s) {
+    Designer.setCreases(steps.map(function(s) {
       return { line: s.line, type: s.type, stepId: s.id };
-    });
-    Designer.setCreases(designerCreases);
+    }));
 
-    loadStepsIntoEngine(result.steps);
-    Renderer.showEmpty(result.steps.length === 0);
+    // Unfolded edges are not drawn on the 3D model.
+    var model = result.model;
+    var drawn = model.edges.map(function(_, i) { return i; })
+      .filter(function(i) { return model.assignments[i] !== 'F'; });
+    foldModel = {
+      vertices: model.vertices,
+      faces: model.faces,
+      edges: drawn.map(function(i) { return model.edges[i]; }),
+      assignments: drawn.map(function(i) { return model.assignments[i]; }),
+      foldedCoords: model.foldedCoords,
+      displayCoords: model.displayCoords
+    };
+    StepSequencer.setProgress(1);
+    Renderer.showEmpty(false);
 
-    var creaseLines = result.creases.map(function(c) {
-      return { line: c.line, type: c.type };
-    });
-    runValidation(creaseLines, result.circles, tree);
-    updateStats(tree.nodes.length, result.circles.length, result.creases.length, result.steps.length);
+    runValidation([], result.leaves, tree);
+    var flatFold = Validator.validateModel(model);
+    setDot('v-kawasaki', flatFold.kawasaki);
+    setDot('v-maekawa', flatFold.maekawa);
+    updateStats(tree.nodes.length, result.leaves.length, steps.length, steps.length);
   }
 
   // ── Validation ────────────────────────────

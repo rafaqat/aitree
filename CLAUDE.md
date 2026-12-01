@@ -28,7 +28,7 @@ aitree/
 │   ├── app.js           # Boot, wiring, global state
 │   ├── designer.js      # 2D canvas — draw/edit crease patterns
 │   ├── treegraph.js     # Tree graph editor (Lang's tree method)
-│   ├── packing.js       # Circle-river packing solver
+│   ├── treemethod.js    # Lang's tree method: tree → crease pattern + folded base
 │   ├── presets.js       # Preset origami models
 │   ├── steps.js         # A-Z step sequencer + timeline
 │   ├── folder.js        # Rigid origami fold engine (hinge-based)

@@ -1,4 +1,5 @@
-// Usage: PLAYWRIGHT_PATH=<path-to-playwright> node tests/probe.cjs [path-to-aitree-dir]
+// Usage: PLAYWRIGHT_PATH=<path-to-playwright> [SHOTS_DIR=<dir>] node tests/probe.cjs [path-to-aitree-dir]
+// SHOTS_DIR saves screenshots of the crane tree: its crease pattern and its folded base.
 // Drives the real app in headless Chromium and prints one PASS/FAIL line per expected behavior.
 const path = require('path');
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
@@ -154,7 +155,7 @@ function check(name, ok, detail) {
   const inRange = coords.every(l => [l.x1, l.y1, l.x2, l.y2].every(v => v >= 0 && v <= 1));
   check('designer: click just outside the paper stays in [0,1]', coords.length === 1 && inRange, coords);
 
-  // 11. Tree mode: computed creases stay on the paper
+  // 11. Tree mode: Compute gives a flat-foldable pattern on the paper and a folded base
   await selectPreset('crane'); await page.waitForTimeout(100);
   await page.click('#mode-tree'); await page.waitForTimeout(50);
   await page.click('#btn-compute'); await page.waitForTimeout(150);
@@ -165,7 +166,50 @@ function check(name, ok, detail) {
     return { canvas: [c.width, c.height], steps: lines.length, outOfPaper: out.length, sample: out.slice(0, 2) };
   });
   check('tree compute: all creases lie on the paper', tr.steps > 0 && tr.outOfPaper === 0, tr);
-  await page.click('#mode-draw');
+  const dots = () => page.evaluate(() => ['v-kawasaki', 'v-maekawa', 'v-packing', 'v-tree'].map(id => document.getElementById(id).className));
+  const foldHeights = () => page.evaluate(() => {
+    let lo = Infinity, hi = -Infinity;
+    window.__scene.traverse(o => {
+      if (!o.isMesh || o.geometry.type !== 'BufferGeometry') return;
+      const p = o.geometry.attributes.position;
+      for (let i = 0; i < p.count; i++) { lo = Math.min(lo, p.getY(i)); hi = Math.max(hi, p.getY(i)); }
+    });
+    return [lo, hi];
+  });
+  let d = await dots();
+  check('tree compute: Kawasaki, Maekawa, packing and tree dots are green', d.every(c => /pass/.test(c)), d);
+  s = await sceneState(); u = await ui();
+  check('tree compute: the folded model is shown at 100%', s.foldMeshes === 2 && s.planeVisible === false && u.pct === '100%', { foldMeshes: s.foldMeshes, planeVisible: s.planeVisible, pct: u.pct });
+  await setTimeline(0); await page.waitForTimeout(50);
+  const flatY = await foldHeights();
+  check('tree compute: timeline at 0% is the flat sheet', Math.max(Math.abs(flatY[0]), Math.abs(flatY[1])) < 1e-6, flatY);
+  await setTimeline(1000); await page.waitForTimeout(50);
+  const foldedY = await foldHeights();
+  check('tree compute: timeline at 100% is a base with height', foldedY[0] > -1e-6 && foldedY[1] > 0.2, foldedY);
+  if (process.env.SHOTS_DIR) await page.locator('#vp').screenshot({ path: path.join(process.env.SHOTS_DIR, 'crane-tree-3d.png') });
+  await page.click('#mode-draw'); await page.waitForTimeout(50);
+  s = await sceneState();
+  const shown = await page.evaluate(() => ({ designer: Designer.getCreases().length, steps: StepSequencer.getSteps().length }));
+  check('tree compute: Draw mode shows the pattern and keeps the folded model', shown.designer > 0 && shown.designer === shown.steps && s.foldMeshes === 2, { ...shown, foldMeshes: s.foldMeshes });
+  if (process.env.SHOTS_DIR) await page.locator('#draw-canvas').screenshot({ path: path.join(process.env.SHOTS_DIR, 'crane-tree-cp.png') });
+  const everyTree = await page.evaluate(() => {
+    const out = {};
+    for (const { key } of Presets.getList()) {
+      if (!Presets.load(key).tree.nodes.length) continue;
+      const sel = document.getElementById('preset-select');
+      sel.value = key; sel.dispatchEvent(new Event('change'));
+      document.getElementById('btn-compute').click();
+      out[key] = ['v-kawasaki', 'v-maekawa', 'v-packing'].map(id => document.getElementById(id).className.replace('vdot ', '')).join(' ');
+    }
+    return out;
+  });
+  check('tree compute: every preset tree gives green Kawasaki, Maekawa and packing dots', Object.keys(everyTree).length === 8 && Object.values(everyTree).every(v => v === 'pass pass pass'), everyTree);
+  await page.evaluate(() => {
+    TreeGraph.setTree({ nodes: [{ id: 0, x: 50, y: 50, r: 13 }, { id: 1, x: 50, y: 50, r: 13 }, { id: 2, x: 150, y: 90, r: 13 }], edges: [[0, 1], [1, 2]] });
+    document.getElementById('btn-compute').click();
+  });
+  s = await sceneState(); u = await ui(); d = await dots();
+  check('tree compute: a tree with a zero-length edge clears the output', u.steps === 0 && s.foldMeshes === 0 && /fail/.test(d[3]), { steps: u.steps, foldMeshes: s.foldMeshes, treeDot: d[3] });
 
   // 12. FOLD import
   const io = await page.evaluate(() => {
