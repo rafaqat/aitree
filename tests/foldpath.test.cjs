@@ -34,7 +34,7 @@ function paperOf(model) {
   const length = (X, [a, b]) => Math.hypot(X[3 * a] - X[3 * b], X[3 * a + 1] - X[3 * b + 1], X[3 * a + 2] - X[3 * b + 2]);
   const rest = list.map(e => length(flat, e));
   const strain = X => list.reduce((worst, e, i) => Math.max(worst, Math.abs(length(X, e) - rest[i]) / rest[i]), 0);
-  return { V, flat, folded, strain };
+  return { flat, folded, strain };
 }
 
 function maxMove(A, B) {
