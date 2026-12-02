@@ -10,6 +10,8 @@
   let wfOn = false, clOn = true;
   // FOLD face data shown in the 3D view, or null when the grid paper shows the steps.
   let foldModel = null;
+  // Paper units. Keeps two layers of grid paper apart after a 180 degree fold.
+  const LAYER_GAP = 0.003;
   // True while the output on screen came from Compute in Tree mode. Only that output goes stale when the tree changes.
   let treeOutputShown = false;
 
@@ -105,7 +107,7 @@
   function updateFold(globalT) {
     var baseMesh = Renderer.getBaseMesh();
     var steps = StepSequencer.getSteps();
-    var folded = FoldEngine.computeFoldState(baseMesh, steps, globalT);
+    var folded = FoldEngine.computeFoldState(baseMesh, steps, globalT, { layerGap: LAYER_GAP });
     Renderer.updatePaper(folded);
   }
 

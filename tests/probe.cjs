@@ -154,6 +154,31 @@ function check(name, ok, detail) {
   const inRange = coords.every(l => [l.x1, l.y1, l.x2, l.y2].every(v => v >= 0 && v <= 1));
   check('designer: click just outside the paper stays in [0,1]', coords.length === 1 && inRange, coords);
 
+  // Grid paper after 180 degree folds: a triangle beside a fold line has the normal of its own side
+  await selectPreset('fortune'); await setTimeline(1000); await page.waitForTimeout(100);
+  const paperShade = await page.evaluate(() => {
+    let weakest = 1, corners = 0;
+    window.__scene.traverse(o => {
+      if (!o.isMesh || o.geometry.type !== 'PlaneGeometry') return;
+      const g = o.geometry, p = g.attributes.position, n = g.attributes.normal;
+      corners = g.index ? g.index.count : p.count;
+      const at = c => (g.index ? g.index.getX(c) : c);
+      for (let c = 0; c < corners; c += 3) {
+        const [i, j, k] = [at(c), at(c + 1), at(c + 2)];
+        const u = [p.getX(j) - p.getX(i), p.getY(j) - p.getY(i), p.getZ(j) - p.getZ(i)];
+        const v = [p.getX(k) - p.getX(i), p.getY(k) - p.getY(i), p.getZ(k) - p.getZ(i)];
+        const side = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        const size = Math.hypot(side[0], side[1], side[2]);
+        if (size < 1e-9) continue;
+        for (const m of [i, j, k].map((vertex, d) => (g.index ? vertex : c + d))) {
+          weakest = Math.min(weakest, (n.getX(m) * side[0] + n.getY(m) * side[1] + n.getZ(m) * side[2]) / size);
+        }
+      }
+    });
+    return { weakest: +weakest.toFixed(3), corners };
+  });
+  check('grid paper: at 100% of the fortune, each normal points to the side of its own triangle', paperShade.corners > 0 && paperShade.weakest > 0.5, paperShade);
+
   // 11. Tree mode: Compute gives a flat-foldable pattern on the paper and a folded base
   await selectPreset('crane'); await page.waitForTimeout(100);
   await page.click('#mode-tree'); await page.waitForTimeout(50);

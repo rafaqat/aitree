@@ -56,5 +56,34 @@ check('a fold on a grid column is rigid', r.stretchedTriangles === 0, r);
 r = stretch([step(0.13, 0, 1, 0.71), step(0.2, 1, 0.9, 0)]);
 check('two crossing folds stretch at most the cells at the crossing', r.stretchedTriangles <= 4 && r.max < 0.01, r);
 
+// Layers that lie on each other after a 180 degree fold need a gap. Without it the renderer cannot decide which layer is in front.
+function layers(steps, gap) {
+  const mesh = FoldEngine.createPaperMesh(SEGS, steps.map(s => s.line));
+  const shown = FoldEngine.computeFoldState(mesh, steps, 1, { layerGap: gap })
+    .map(p => ({ x: p.x + p.lift.x, y: p.y + p.lift.y, z: p.z + p.lift.z }));
+  const stacks = new Map();
+  shown.forEach(p => {
+    const key = Math.round(p.x * 1e6) + ',' + Math.round(p.z * 1e6);
+    if (!stacks.has(key)) stacks.set(key, []);
+    stacks.get(key).push(p.y);
+  });
+  let deepest = 0, minGap = Infinity;
+  for (const heights of stacks.values()) {
+    heights.sort((a, b) => a - b);
+    deepest = Math.max(deepest, heights.length);
+    for (let k = 1; k < heights.length; k++) minGap = Math.min(minGap, heights[k] - heights[k - 1]);
+  }
+  return { layers: deepest, minGap: +minGap.toFixed(6) };
+}
+
+r = layers([step(0.5, 0, 0.5, 1)], 0.003);
+check('a 180 degree fold leaves the gap between its 2 layers', r.layers === 2 && Math.abs(r.minGap - 0.003) < 1e-6, r);
+r = layers([step(0.5, 0, 0.5, 1, 'mountain')], 0.003);
+check('a 180 degree mountain fold leaves the gap between its 2 layers', r.layers === 2 && Math.abs(r.minGap - 0.003) < 1e-6, r);
+r = layers([step(0.5, 0, 0.5, 1), step(0, 0.5, 1, 0.5)], 0.003);
+check('two 180 degree folds leave a gap between each 2 of the 4 layers', r.layers === 4 && r.minGap >= 0.003 - 1e-6, r);
+r = layers([step(0.5, 0, 0.5, 1), step(0, 0.5, 1, 0.5, 'mountain'), step(0.25, 0, 0.25, 1)], 0.003);
+check('three 180 degree folds leave a gap between each 2 of the 8 layers', r.layers === 8 && r.minGap >= 0.003 - 1e-6, r);
+
 console.log('\n' + (failed ? failed + ' failed' : 'all passed'));
 process.exit(failed ? 1 : 0);

@@ -10,6 +10,14 @@
 const Renderer = (() => {
   let scene, camera, renderer, controls;
   let paperFront, paperBack, paperGeo;
+  // Shown position of each grid vertex, 3 numbers per vertex. The paper geometry has 3 own
+  // vertices per triangle, so the outline and the crease lines read the grid from here.
+  let paperVerts = new Float32Array(0), exactVerts = new Float32Array(0), faceNormals = new Float32Array(0);
+  let trianglesAt = [];
+  const gridPos = { getX: i => paperVerts[i * 3], getY: i => paperVerts[i * 3 + 1], getZ: i => paperVerts[i * 3 + 2] };
+  // Two triangles at one vertex share a normal below 15 degrees between them, and share nothing above 40 degrees.
+  const SMOOTH_COS = Math.cos(15 * Math.PI / 180), SHARP_COS = Math.cos(40 * Math.PI / 180);
+  const NO_LIFT = { x: 0, y: 0, z: 0 };
   let outlineLine, creaseLinesGroup, foldGroup;
   let baseMeshData;
   let showCL = true;
@@ -94,6 +102,7 @@ const Renderer = (() => {
     }));
     paperBack.castShadow = true;
     foldGroup.add(paperBack);
+    rebuildMesh([]);
 
     outlineLine = createOutlineLine();
     foldGroup.add(outlineLine);
@@ -134,7 +143,7 @@ const Renderer = (() => {
 
   function updateOutlinePositions() {
     if (!outlineLine || !paperGeo) return;
-    const src = paperGeo.attributes.position;
+    const src = gridPos;
     const tgt = outlineLine.geometry.attributes.position;
     for (let i = 0; i < OUTLINE_INDICES.length; i++) {
       const si = OUTLINE_INDICES[i];
@@ -156,36 +165,66 @@ const Renderer = (() => {
 
   function updatePaper(vertices) {
     if (!paperGeo || !vertices) return;
-    const pos = paperGeo.attributes.position;
-    const n = Math.min(pos.count, vertices.length);
-    for (let i = 0; i < n; i++) {
-      const v = vertices[i];
-      pos.setXYZ(i, (v.x - 0.5) * 2, v.y * 2, (v.z - 0.5) * 2);
-    }
-    pos.needsUpdate = true;
-    paperGeo.computeVertexNormals();
+    writePaper(vertices);
     updateOutlinePositions();
     if (showCL && currentCreaseData.length) updateCreaseLinePositions();
+  }
+
+  // Each triangle gets its own 3 normals, from the exact shape. With one normal per grid vertex,
+  // the two sides of a 180 degree fold cancel each other on the fold line, and the triangles
+  // there render as grey teeth. The lift moves the positions only.
+  function writePaper(vertices) {
+    const indices = baseMeshData.indices;
+    for (let i = 0; i < vertices.length; i++) {
+      const v = vertices[i], lift = v.lift || NO_LIFT, o = i * 3;
+      exactVerts[o] = (v.x - 0.5) * 2; exactVerts[o + 1] = v.y * 2; exactVerts[o + 2] = (v.z - 0.5) * 2;
+      paperVerts[o] = exactVerts[o] + lift.x * 2; paperVerts[o + 1] = exactVerts[o + 1] + lift.y * 2; paperVerts[o + 2] = exactVerts[o + 2] + lift.z * 2;
+    }
+    for (let f = 0; f < indices.length; f += 3) {
+      const a = indices[f] * 3, b = indices[f + 1] * 3, c = indices[f + 2] * 3;
+      const ux = exactVerts[b] - exactVerts[a], uy = exactVerts[b + 1] - exactVerts[a + 1], uz = exactVerts[b + 2] - exactVerts[a + 2];
+      const vx = exactVerts[c] - exactVerts[a], vy = exactVerts[c + 1] - exactVerts[a + 1], vz = exactVerts[c + 2] - exactVerts[a + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, len = Math.hypot(nx, ny, nz) || 1;
+      faceNormals[f] = nx / len; faceNormals[f + 1] = ny / len; faceNormals[f + 2] = nz / len;
+    }
+    const position = paperGeo.attributes.position, normal = paperGeo.attributes.normal;
+    for (let corner = 0; corner < indices.length; corner++) {
+      const vertex = indices[corner], f = corner - corner % 3;
+      let nx = 0, ny = 0, nz = 0;
+      for (const g of trianglesAt[vertex]) {
+        const dot = faceNormals[f] * faceNormals[g] + faceNormals[f + 1] * faceNormals[g + 1] + faceNormals[f + 2] * faceNormals[g + 2];
+        const weight = Math.max(0, Math.min(1, (dot - SHARP_COS) / (SMOOTH_COS - SHARP_COS)));
+        nx += weight * faceNormals[g]; ny += weight * faceNormals[g + 1]; nz += weight * faceNormals[g + 2];
+      }
+      const len = Math.hypot(nx, ny, nz) || 1;
+      normal.setXYZ(corner, nx / len, ny / len, nz / len);
+      position.setXYZ(corner, paperVerts[vertex * 3], paperVerts[vertex * 3 + 1], paperVerts[vertex * 3 + 2]);
+    }
+    position.needsUpdate = true;
+    normal.needsUpdate = true;
   }
 
   function getBaseMesh() { return baseMeshData; }
 
   function rebuildMesh(foldLines) {
     baseMeshData = FoldEngine.createPaperMesh(SEGS, foldLines);
-    const pos = paperGeo.attributes.position;
-    const verts = baseMeshData.vertices;
-    for (let i = 0; i < verts.length && i < pos.count; i++) {
-      pos.setXYZ(i, (verts[i].x - 0.5) * 2, 0, (verts[i].z - 0.5) * 2);
-    }
-    pos.needsUpdate = true;
-    paperGeo.setIndex(baseMeshData.indices);
-    paperGeo.computeVertexNormals();
+    const indices = baseMeshData.indices, count = baseMeshData.vertices.length;
+    paperVerts = new Float32Array(count * 3);
+    exactVerts = new Float32Array(count * 3);
+    faceNormals = new Float32Array(indices.length);
+    trianglesAt = baseMeshData.vertices.map(() => []);
+    for (let corner = 0; corner < indices.length; corner++) trianglesAt[indices[corner]].push(corner - corner % 3);
+    paperGeo.setIndex(null);
+    paperGeo.deleteAttribute('uv');
+    paperGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(indices.length * 3), 3));
+    paperGeo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(indices.length * 3), 3));
+    writePaper(baseMeshData.vertices);
   }
 
   // ── Crease lines ──────────────────────────────
 
   function samplePosition(ux, uz, nOff) {
-    const pos = paperGeo.attributes.position;
+    const pos = gridPos;
     const n = SEGS + 1;
     const fx = Math.max(0, Math.min(1, ux)) * SEGS;
     const fz = Math.max(0, Math.min(1, uz)) * SEGS;

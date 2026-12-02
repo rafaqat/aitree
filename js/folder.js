@@ -178,7 +178,37 @@ const FoldEngine = (() => {
     };
   }
 
-  function applyFoldStep(verts3D, virtualUVs, baseMesh, step, progress, stepIndex) {
+  /**
+   * Distance that the moved stack must rise so that, after a 180 degree fold, its
+   * lowest layer is one gap above the layers that it lands on.
+   * Heights are measured along normal from the fold axis. landing[i] is the height
+   * of moved vertex i after the full fold and before the rise.
+   */
+  function landingRise(virtualUVs, moved, landing, resting, line, subdivisions, gap) {
+    const cell = uv => Math.floor(uv.x * subdivisions) + ',' + Math.floor(uv.z * subdivisions);
+    const top = new Map();
+    for (let i = 0; i < moved.length; i++) {
+      if (moved[i]) continue;
+      const key = cell(virtualUVs[i]);
+      if (!top.has(key) || top.get(key) < resting[i]) top.set(key, resting[i]);
+    }
+    let rise = 0;
+    for (let i = 0; i < moved.length; i++) {
+      if (!moved[i]) continue;
+      const uv = reflectAcrossLine(virtualUVs[i].x, virtualUVs[i].z, line.x1, line.y1, line.x2, line.y2);
+      const cx = Math.floor(uv.x * subdivisions), cz = Math.floor(uv.z * subdivisions);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const under = top.get((cx + dx) + ',' + (cz + dz));
+          if (under !== undefined) rise = Math.max(rise, under - landing[i] + gap);
+        }
+      }
+    }
+    return rise;
+  }
+
+  // lifts: per vertex, the offset from its exact position that keeps the layers apart. Changed in place.
+  function applyFoldStep(verts3D, virtualUVs, baseMesh, step, progress, stepIndex, lifts, gap) {
     const line = step.line;
     const maxAngle = step.foldAngle || Math.PI;
     const sign = step.type === 'mountain' ? -1 : 1;
@@ -223,11 +253,54 @@ const FoldEngine = (() => {
         result[i] = { ...verts3D[i] };
       }
     }
+    if (gap > 0) liftMovedStack(verts3D, virtualUVs, moved, lifts, { pivot, axis, sign, angle, line, subdivisions, gap, full: maxAngle > Math.PI - 1e-6 });
     return { verts: result, moved };
   }
 
-  function computeFoldState(baseMesh, steps, globalProgress) {
+  function liftMovedStack(verts3D, virtualUVs, moved, lifts, fold) {
+    const { pivot, axis, sign, angle } = fold, origin = { x: 0, y: 0, z: 0 };
+    const height = (p, n) => (p.x - pivot.x) * n.x + (p.y - pivot.y) * n.y + (p.z - pivot.z) * n.z;
+    const plus = (p, q) => ({ x: p.x + q.x, y: p.y + q.y, z: p.z + q.z });
+
+    let rise = 0, normal = origin;
+    if (fold.full) {
+      // The moved stack lands on the side that it points to at half of the fold.
+      const out = { x: 0, y: 0, z: 0 };
+      for (let i = 0; i < moved.length; i++) {
+        if (!moved[i]) continue;
+        const along = height(verts3D[i], axis);
+        out.x += verts3D[i].x - pivot.x - along * axis.x;
+        out.y += verts3D[i].y - pivot.y - along * axis.y;
+        out.z += verts3D[i].z - pivot.z - along * axis.z;
+      }
+      const size = Math.hypot(out.x, out.y, out.z);
+      if (size > 1e-12) {
+        normal = rotateAroundAxis({ x: out.x / size, y: out.y / size, z: out.z / size }, origin, axis, sign * Math.PI / 2);
+        const landing = new Float64Array(moved.length), resting = new Float64Array(moved.length);
+        for (let i = 0; i < moved.length; i++) {
+          if (moved[i]) landing[i] = height(plus(rotateAroundAxis(verts3D[i], pivot, axis, sign * Math.PI), rotateAroundAxis(lifts[i], origin, axis, sign * Math.PI)), normal);
+          else resting[i] = height(plus(verts3D[i], lifts[i]), normal);
+        }
+        rise = landingRise(virtualUVs, moved, landing, resting, fold.line, fold.subdivisions, fold.gap) * Math.pow(Math.sin(angle / 2), 2);
+      }
+    }
+    for (let i = 0; i < moved.length; i++) {
+      if (!moved[i]) continue;
+      const turned = rotateAroundAxis(lifts[i], origin, axis, angle);
+      lifts[i] = { x: turned.x + rise * normal.x, y: turned.y + rise * normal.y, z: turned.z + rise * normal.z };
+    }
+  }
+
+  /**
+   * Returns the exact position of each vertex.
+   * options.layerGap: distance to keep between layers that a 180 degree fold puts on each
+   * other. Each vertex then has a lift. Position plus lift is the shape to show; the
+   * triangles beside a fold line stretch in it.
+   */
+  function computeFoldState(baseMesh, steps, globalProgress, options) {
     const flatVerts = baseMesh.vertices;
+    const gap = (options && options.layerGap) || 0;
+    const lifts = gap > 0 ? flatVerts.map(() => ({ x: 0, y: 0, z: 0 })) : null;
     let verts = flatVerts.map(v => ({ x: v.x, y: 0, z: v.z }));
     let virtualUVs = flatVerts.map(v => ({ x: v.x, z: v.z }));
     const count = steps.length;
@@ -237,7 +310,7 @@ const FoldEngine = (() => {
       if (globalProgress <= start) break;
       const raw = Math.min(1, (globalProgress - start) / (end - start));
       const progress = raw < 0.5 ? 2*raw*raw : 1 - Math.pow(-2*raw + 2, 2)/2;
-      const result = applyFoldStep(verts, virtualUVs, baseMesh, steps[si], progress, si);
+      const result = applyFoldStep(verts, virtualUVs, baseMesh, steps[si], progress, si, lifts, gap);
       verts = result.verts;
       if (raw >= 1.0) {
         const line = steps[si].line;
@@ -248,6 +321,7 @@ const FoldEngine = (() => {
         }
       }
     }
+    if (lifts) verts.forEach((v, i) => { v.lift = lifts[i]; });
     return verts;
   }
 
