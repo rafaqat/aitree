@@ -16,12 +16,18 @@
 const TreeMethod = (() => {
   // Paper units. Numerical noise is near 1e-13 and real features are far larger,
   // so one tolerance decides every "same point" and "on the line" question.
-  // This fails for a tree with two events less than about 1e-8 apart that do not
-  // coincide: its features are near EPS, and the result can be an internal error.
+  // A tree with two events that almost coincide has features near EPS. The fill
+  // then fails or gives a pattern that does not fold flat: see SNAP_GRID.
   const EPS = 1e-9;
   const ROOMY_GAP = 1e-3;
   const SIBLING_SNAP = 0.05;
   const DISPLAY_GAP = 0.004;
+
+  // When the drawn tree gives no valid pattern, each node coordinate is rounded to
+  // 1/SNAP_GRID of the drawing unit. A tree that is almost symmetric becomes exactly
+  // symmetric, and its events coincide.
+  const SNAP_GRID = 1000;
+  const Check = typeof Validator !== 'undefined' ? Validator : require('./validator.js');
 
   const RIDGE = { kind: 'ridge' }, TOP = { kind: 'top' }, BOTTOM = { kind: 'bottom' }, PAPER = { kind: 'paper' };
 
@@ -724,6 +730,31 @@ const TreeMethod = (() => {
     });
   }
 
+  /** The faces must tile the paper, keep their shape when they fold, and fold flat. */
+  function selfCheck(model) {
+    const { vertices, faces, edges, foldedCoords } = model;
+    let area = 0;
+    for (const face of faces) {
+      const n = face.length;
+      let doubled = 0;
+      for (let k = 0; k < n; k++) {
+        const p = vertices[face[k]], q = vertices[face[(k + 1) % n]], r = vertices[face[(k + 2) % n]];
+        doubled += cross(p, q);
+        if (cross(sub(q, p), sub(r, q)) < -EPS) fail('a face is not convex');
+        for (let m = k + 1; m < n; m++) {
+          const a = foldedCoords[face[k]], b = foldedCoords[face[m]];
+          const folded = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+          if (Math.abs(folded - norm(sub(p, vertices[face[m]]))) > 1e-7) fail('a face changes shape when it folds');
+        }
+      }
+      if (!(doubled > 0)) fail('a face has no area');
+      area += doubled / 2;
+    }
+    if (Math.abs(area - 1) > 1e-7 || vertices.length - edges.length + faces.length !== 1) fail('the faces do not tile the paper');
+    const flat = Check.validateModel(model);
+    if (flat.kawasaki !== 'pass' || flat.maekawa !== 'pass') fail('the pattern does not fold flat');
+  }
+
   // ── Pipeline ──────────────────────────────────
 
   /**
@@ -773,6 +804,7 @@ const TreeMethod = (() => {
     addOutside(faces, T, Q);
     fill(faces, T, Q, debug);
     const { model, kinds } = assemble(faces, topo);
+    selfCheck(model);
 
     return {
       ok: true,
@@ -788,20 +820,41 @@ const TreeMethod = (() => {
     };
   }
 
+  /** Node positions on the snap grid, or null if the grid is too coarse for this tree. */
+  function snapped(parsed) {
+    const { pos, nbrs } = parsed;
+    const moved = pos.map(p => p.map(v => Math.round(v * SNAP_GRID) / SNAP_GRID));
+    const keepsLengths = nbrs.every((list, a) => list.every(b => {
+      const before = norm(sub(pos[a], pos[b]));
+      return Math.abs(norm(sub(moved[a], moved[b])) - before) <= before * 0.01;
+    }));
+    return keepsLengths ? moved : null;
+  }
+
   /**
    * tree: { nodes: [{ id, x, y }], edges: [[id, id]] }
-   * Returns { ok: true, scale, leaves, creases, model } or { ok: false, reason }.
+   * Returns { ok: true, scale, leaves, creases, model, nodes, snapped } or { ok: false, reason }.
+   * nodes are the positions that the pattern is exact for. They differ from the drawing
+   * only if snapped is true (see SNAP_GRID).
    * options.debug also checks the polygon invariants at every stage of the fill.
    */
   function compute(tree, options) {
     const parsed = parseTree(tree);
     if (parsed.reason) return { ok: false, reason: parsed.reason };
-    try {
-      return build(parsed, !!(options && options.debug));
-    } catch (error) {
-      if (!error.treeMethod) throw error;
-      return { ok: false, reason: 'internal: ' + error.message };
+    let reason;
+    for (const pos of [parsed.pos, snapped(parsed)]) {
+      if (!pos) continue;
+      try {
+        const result = build({ ids: parsed.ids, pos, nbrs: parsed.nbrs }, !!(options && options.debug));
+        result.nodes = pos.map((p, i) => ({ id: parsed.ids[i], x: p[0], y: p[1] }));
+        result.snapped = pos !== parsed.pos;
+        return result;
+      } catch (error) {
+        if (!error.treeMethod) throw error;
+        reason = reason || 'internal: ' + error.message;
+      }
     }
+    return { ok: false, reason };
   }
 
   return { compute };

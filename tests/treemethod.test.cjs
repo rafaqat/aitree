@@ -27,10 +27,15 @@ function treeDistances(tree) {
   return from;
 }
 
-function check(tree, withGeometricValidator) {
+function check(drawn, withGeometricValidator) {
   const fails = [];
-  const res = TreeMethod.compute(tree, { debug: true });
+  const res = TreeMethod.compute(drawn, { debug: true });
   if (!res.ok) return ['1 ok is false: ' + res.reason];
+
+  // The pattern is exact for res.nodes. They may differ from the drawing by less than a pixel.
+  const tree = { nodes: res.nodes, edges: drawn.edges };
+  const shift = Math.max(...drawn.nodes.map((n, i) => (res.nodes[i].id === n.id ? dist([n.x, n.y], [res.nodes[i].x, res.nodes[i].y]) : Infinity)));
+  if (!(shift <= 1e-3) || (!res.snapped && shift !== 0)) fails.push('1 nodes moved by ' + shift + ', snapped is ' + res.snapped);
   const { vertices: V, faces: F, edges: E, assignments: A, foldedCoords: X } = res.model;
 
   const outside = V.filter(p => p.some(v => v < -1e-9 || v > 1 + 1e-9)).length;
@@ -148,6 +153,13 @@ const handMade = {
   '3-level binary tree with one leaf moved by 0.001 px': tree(
     [[160, 20], [90, 80], [230, 80], [50, 150], [130, 150], [190, 150], [270, 150],
       [30, 230], [70, 230], [110, 230], [150, 230], [170, 230], [210, 230], [250, 230], [290.001, 230]],
+    [[0, 1], [0, 2], [1, 3], [1, 4], [2, 5], [2, 6], [3, 7], [3, 8], [4, 9], [4, 10], [5, 11], [5, 12], [6, 13], [6, 14]]),
+  // Two events that almost coincide make features as small as the tolerance of the fill.
+  'dog bone with one leaf moved by 0.000004 px': tree([[100, 150], [200, 150], [40, 90], [40, 210.000004], [260, 90], [260, 210]], [[0, 1], [0, 2], [0, 3], [1, 4], [1, 5]]),
+  'dog bone with one leaf moved by 0.000001 px': tree([[100, 150], [200, 150], [40, 90], [40, 210.000001], [260, 90], [260, 210]], [[0, 1], [0, 2], [0, 3], [1, 4], [1, 5]]),
+  '3-level binary tree with one leaf moved by 0.000001 px': tree(
+    [[160, 20], [90, 80], [230, 80], [50, 150], [130, 150], [190, 150], [270, 150],
+      [30, 230], [70, 230], [110, 230], [150, 230], [170, 230], [210, 230], [250, 230], [290.000001, 230]],
     [[0, 1], [0, 2], [1, 3], [1, 4], [2, 5], [2, 6], [3, 7], [3, 8], [4, 9], [4, 10], [5, 11], [5, 12], [6, 13], [6, 14]])
 };
 
