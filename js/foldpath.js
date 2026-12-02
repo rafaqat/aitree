@@ -11,8 +11,8 @@
  *   A result is { ok: true, frames, arc, strain, attempt, at(t, out) } or { ok: false, reason }.
  */
 const FoldPath = (() => {
-  // Tried in order until one reaches the base. Measured on seeds 1 to 500 of the random
-  // trees in tests/foldpath.test.cjs: the first row reaches 409, and the other rows 45 more.
+  // Tried in order until one reaches the base. Measured without the work limit on seeds 1 to 500
+  // of the random trees in tests/foldpath.test.cjs: the first row reaches 409, the other rows 45 more.
   const LADDER = [
     { kLen: 1e4, sweep: 100 },
     { kLen: 1e4, sweep: 300 },
@@ -21,9 +21,9 @@ const FoldPath = (() => {
   ];
   const CAP = 0.02;
   const MAX_ITERATIONS = 1500;
-  // Multiply-adds of all Cholesky factorizations of one job. Measured at about 1e6 per ms
-  // (median of 18 runs, V 134 to 282), so the limit stops a job after about 8 s.
-  const WORK_LIMIT = 8e9;
+  // Multiply-adds of all Cholesky factorizations of one job. Measured at 0.67e6 to 1.07e6 per ms,
+  // about 0.75e6 at the median, so the limit stops a job after about 8 s.
+  const WORK_LIMIT = 6e9;
   const MAX_TRIES = 30;
   const SETTLED = 1e-10;
   const FIT = 1e-4;
