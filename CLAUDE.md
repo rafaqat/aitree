@@ -29,6 +29,7 @@ aitree/
 │   ├── designer.js      # 2D canvas — draw/edit crease patterns
 │   ├── treegraph.js     # Tree graph editor (Lang's tree method)
 │   ├── treemethod.js    # Lang's tree method: tree → crease pattern + folded base
+│   ├── foldpath.js      # Tree mode fold path: flat sheet → folded base, computed in time slices
 │   ├── presets.js       # Preset origami models
 │   ├── steps.js         # A-Z step sequencer + timeline
 │   ├── folder.js        # Rigid origami fold engine (hinge-based)
@@ -43,6 +44,7 @@ aitree/
 - Fold steps labeled A-Z sequentially
 - Rigid hinge folding (not soft deformation)
 - Each fold step accumulates on previous (Step B folds on Step A's result)
+- Tree mode timeline: the paper moves on the path from `foldpath.js`. Faces bend along their triangulation diagonals. Edge strain stays at or below 1.1% on the preset trees and 8% on the random test trees (`tests/foldpath.test.cjs`). `#timeline` has `data-motion` set to `pending`, `spring` or `linear`.
 
 ## Running
 
