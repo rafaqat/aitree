@@ -364,6 +364,41 @@ function check(name, ok, detail) {
     }
   }
   check('tree compute: at 50% every triangle edge is within 2% of its flat length', craneMotion === 'spring' && stretch <= 0.02, { motion: craneMotion, stretch: +stretch.toFixed(4) });
+  // The timeline redraws the model on each frame. The materials must stay the same objects.
+  const materialIds = () => page.evaluate(() => {
+    const ids = [];
+    window.__scene.traverse(o => { if ((o.isMesh || o.isLineSegments) && o.geometry.type === 'BufferGeometry' && o.type !== 'GridHelper') ids.push(o.material.uuid); });
+    return ids.join(' ');
+  });
+  const idsAt50 = await materialIds();
+  await setTimeline(600); await page.waitForTimeout(50);
+  const idsAt60 = await materialIds();
+  check('tree compute: a new timeline frame keeps the materials of the folded model', idsAt50.length > 0 && idsAt50 === idsAt60, { before: idsAt50.slice(0, 80), after: idsAt60.slice(0, 80) });
+
+  // A path that arrives while the timeline is in the middle must not make the model jump.
+  const arrival = await page.evaluate(() => new Promise(resolve => {
+    const timeline = document.getElementById('timeline');
+    const shape = () => {
+      let out = null;
+      window.__scene.traverse(o => { if (!out && o.isMesh && o.geometry.type === 'BufferGeometry') out = Array.from(o.geometry.attributes.position.array); });
+      return out;
+    };
+    const apart = (A, B) => { let m = 0; for (let i = 0; i < A.length; i += 3) m = Math.max(m, Math.hypot(A[i] - B[i], A[i + 1] - B[i + 1], A[i + 2] - B[i + 2])); return m; };
+    document.getElementById('btn-compute').click();
+    timeline.value = 500; timeline.dispatchEvent(new Event('input'));
+    const first = shape(), pendingAtStart = timeline.dataset.motion;
+    let last = first, largestStep = 0, frames = 0;
+    const started = performance.now();
+    requestAnimationFrame(function frame() {
+      const now = shape();
+      largestStep = Math.max(largestStep, apart(now, last));
+      last = now; frames++;
+      if (performance.now() - started < 1500) requestAnimationFrame(frame);
+      else resolve({ pendingAtStart, motion: timeline.dataset.motion, frames, total: +apart(last, first).toFixed(4), largestStep: +largestStep.toFixed(4) });
+    });
+  }));
+  check('tree compute: a path that arrives at 50% moves the model in small steps', arrival.pendingAtStart === 'pending' && arrival.motion === 'spring' && arrival.total > 0.05 && arrival.largestStep < 0.6 * arrival.total, arrival);
+
   await selectPreset('crane-fold'); await page.waitForTimeout(100);
   const presetMotion = await motion();
   check('fold preset: the timeline says it has no computed fold path', presetMotion === 'linear', presetMotion);

@@ -15,6 +15,7 @@
   // True while the output on screen came from Compute in Tree mode. Only that output goes stale when the tree changes.
   let treeOutputShown = false;
   const NO_PATH = 'This model has no computed fold path.';
+  const PATH_EASE_MS = 400;
 
   // ── Boot ──────────────────────────────────
 
@@ -373,6 +374,7 @@
       if (!job.step(12)) { setTimeout(slice, 0); return; }
       if (job.result.ok) {
         shown.path = job.result;
+        easeIntoPath(shown);
         setMotion('spring', 'The paper folds on a computed path. Faces bend only along their diagonals, and edges stretch by at most about ' +
           (100 * job.result.strain).toFixed(1) + '%.');
       } else {
@@ -380,6 +382,21 @@
       }
       Renderer.renderFOLD(shown);
     }, 0);
+  }
+
+  // The path replaces the straight-line motion over PATH_EASE_MS. Without this, a model in
+  // the middle of the timeline jumps when its path arrives. At 0% and at 100% the two
+  // motions give the same shape, so the path applies at once.
+  function easeIntoPath(shown) {
+    if (!(shown.t > 0 && shown.t < 1)) { shown.pathWeight = 1; return; }
+    var start = performance.now();
+    (function frame() {
+      if (foldModel !== shown) return;
+      var u = Math.min(1, (performance.now() - start) / PATH_EASE_MS);
+      shown.pathWeight = u * u * (3 - 2 * u);
+      Renderer.renderFOLD(shown);
+      if (u < 1) requestAnimationFrame(frame);
+    })();
   }
 
   function setMotion(state, title) {

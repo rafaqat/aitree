@@ -30,6 +30,8 @@ const Renderer = (() => {
   // FOLD rendering
   let foldMeshFront = null, foldMeshBack = null, foldEdgeLines = null;
   let pathNow = null, pathEnd = null;
+  // renderFOLD runs on each timeline frame, so the meshes share these for all frames.
+  let foldMaterials = null;
 
   const SEGS = 48;
   const CREASE_SAMPLES = 20;
@@ -362,7 +364,9 @@ const Renderer = (() => {
     }
 
     // On a fold path the display gap of displayCoords opens only near the end.
+    // pathWeight below 1 mixes the path with the straight-line motion.
     const path = spatial && foldData.path;
+    const weight = foldData.pathWeight === undefined ? 1 : foldData.pathWeight;
     let gap = 0;
     if (path) {
       pathNow = path.at(t, pathNow && pathNow.length === 3 * verts.length ? pathNow : null);
@@ -375,22 +379,15 @@ const Renderer = (() => {
     const positions = [];
     for (let i = 0; i < verts.length; i++) {
       const flat = verts[i];
-      if (path) {
-        const f = folded[i];
-        positions.push(
-          (pathNow[3 * i] + (f[0] - pathEnd[3 * i]) * gap - 0.5) * 2,
-          (pathNow[3 * i + 1] + (f[1] - pathEnd[3 * i + 1]) * gap) * 2,
-          (pathNow[3 * i + 2] + (f[2] - pathEnd[3 * i + 2]) * gap - 0.5) * 2
-        );
-        continue;
-      }
       if (spatial) {
         const f = folded[i];
-        positions.push(
-          (flat[0] * (1 - t) + f[0] * t - 0.5) * 2,
-          f[1] * t * 2,
-          (flat[1] * (1 - t) + f[2] * t - 0.5) * 2
-        );
+        let x = flat[0] * (1 - t) + f[0] * t, y = f[1] * t, z = flat[1] * (1 - t) + f[2] * t;
+        if (path) {
+          x += weight * (pathNow[3 * i] + (f[0] - pathEnd[3 * i]) * gap - x);
+          y += weight * (pathNow[3 * i + 1] + (f[1] - pathEnd[3 * i + 1]) * gap - y);
+          z += weight * (pathNow[3 * i + 2] + (f[2] - pathEnd[3 * i + 2]) * gap - z);
+        }
+        positions.push((x - 0.5) * 2, y * 2, (z - 0.5) * 2);
         continue;
       }
       const f3d = folded && folded[i] ? folded[i] : flat;
@@ -422,17 +419,20 @@ const Renderer = (() => {
     geo.setIndex(indices);
     geo.computeVertexNormals();
 
-    foldMeshFront = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({
-      color: 0xdddddd, side: THREE.FrontSide, wireframe: showWF,
-      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
-    }));
+    if (!foldMaterials) {
+      foldMaterials = {
+        front: new THREE.MeshPhongMaterial({ color: 0xdddddd, side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
+        back: new THREE.MeshPhongMaterial({ color: 0xffffff, side: THREE.BackSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
+        edges: new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8 })
+      };
+    }
+    foldMaterials.front.wireframe = foldMaterials.back.wireframe = showWF;
+
+    foldMeshFront = new THREE.Mesh(geo, foldMaterials.front);
     foldMeshFront.castShadow = true;
     foldGroup.add(foldMeshFront);
 
-    foldMeshBack = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({
-      color: 0xffffff, side: THREE.BackSide, wireframe: showWF,
-      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
-    }));
+    foldMeshBack = new THREE.Mesh(geo, foldMaterials.back);
     foldGroup.add(foldMeshBack);
 
     // Edge lines
@@ -451,7 +451,7 @@ const Renderer = (() => {
       const eg = new THREE.BufferGeometry();
       eg.setAttribute('position', new THREE.Float32BufferAttribute(ep, 3));
       eg.setAttribute('color', new THREE.Float32BufferAttribute(ec, 3));
-      foldEdgeLines = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8 }));
+      foldEdgeLines = new THREE.LineSegments(eg, foldMaterials.edges);
       foldEdgeLines.visible = showCL;
       foldGroup.add(foldEdgeLines);
     }
