@@ -128,6 +128,20 @@ function randomTree(seed) {
   }
 }
 
+// A tree with 18 to 33 nodes. Its mesh has several hundred vertices.
+function largeTree(seed) {
+  const rnd = mulberry32(seed), count = 18 + Math.floor(rnd() * 16), edges = [], points = [[150, 150]];
+  for (let k = 1; k < count; k++) edges.push([Math.floor(rnd() * k), k]);
+  for (let k = 1; k < count; k++) {
+    for (;;) {
+      const angle = rnd() * 2 * Math.PI, reach = 20 + rnd() * 100, from = points[edges[k - 1][0]];
+      const p = [from[0] + reach * Math.cos(angle), from[1] + reach * Math.sin(angle)];
+      if (points.every(q => dist(p, q) > 5)) { points.push(p); break; }
+    }
+  }
+  return tree(points, edges);
+}
+
 // ── Run ───────────────────────────────────────
 
 let failed = 0, total = 0;
@@ -153,6 +167,13 @@ function report(ok, name, detail) {
     }
   }
   report(worst < 1e-6, 'fold angle gradient agrees with central differences', 'worst relative error ' + worst.toExponential(1) + ' over 100 random hinges');
+}
+
+{
+  const model = TreeMethod.compute(largeTree(4)).model, job = FoldPath.start(model);
+  const stopped = job.result !== null && !job.result.ok && /too large/.test(job.result.reason);
+  report(stopped, 'a mesh that is too large for the work limit stops before the first step',
+    'V ' + model.vertices.length + ', ' + (job.result ? job.result.reason : 'the job did not stop'));
 }
 
 const cases = [];

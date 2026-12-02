@@ -25,6 +25,10 @@ const FoldPath = (() => {
   // Multiply-adds of all Cholesky factorizations of one job. Measured at 0.67e6 to 1.07e6 per ms,
   // about 0.75e6 at the median, so the limit stops a job after about 8 s.
   const WORK_LIMIT = 6e9;
+  // A job stops at the start when the work limit permits fewer factorizations than this.
+  // Measured on 167 random trees with 283 to 881 vertices: none of the 71 trees below 400
+  // reached the base, and the smallest budget of a tree that reached it was 476.
+  const FEWEST_STEPS = 400;
   const MAX_TRIES = 30;
   const SETTLED = 1e-10;
   const FIT = 1e-4;
@@ -294,7 +298,7 @@ const FoldPath = (() => {
     const sys = buildSystem(model), causes = [];
     const job = { phase: 'sweep', attempt: 0, result: null, step };
     let run = begin(sys), spent = 0;
-    if (LADDER[0].sweep * sys.work > WORK_LIMIT) stop('mesh too large (' + sys.V + ' vertices)');
+    if (FEWEST_STEPS * sys.work > WORK_LIMIT) stop('mesh too large (' + sys.V + ' vertices)');
 
     function step(budgetMs) {
       const until = now() + budgetMs;
