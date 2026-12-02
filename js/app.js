@@ -12,6 +12,7 @@
   let foldModel = null;
   // True while the output on screen came from Compute in Tree mode. Only that output goes stale when the tree changes.
   let treeOutputShown = false;
+  const NO_PATH = 'This model has no computed fold path.';
 
   // ── Boot ──────────────────────────────────
 
@@ -73,6 +74,7 @@
     if (data.isFOLD && data.foldData) {
       foldModel = data.foldData;
       treeOutputShown = false;
+      setMotion('linear', NO_PATH);
       StepSequencer.setProgress(1);
     } else {
       loadStepsIntoEngine(data.steps);
@@ -91,6 +93,7 @@
   function loadStepsIntoEngine(steps) {
     foldModel = null;
     treeOutputShown = false;
+    setMotion('linear', NO_PATH);
     Renderer.clearFOLD();
 
     // Build mesh with fold-line-snapped vertices
@@ -346,6 +349,7 @@
       foldedCoords: model.foldedCoords,
       displayCoords: model.displayCoords
     };
+    followFoldPath(model, foldModel);
     treeOutputShown = true;
     StepSequencer.setProgress(1);
     Renderer.showEmpty(false);
@@ -355,6 +359,31 @@
     setDot('v-kawasaki', flatFold.kawasaki);
     setDot('v-maekawa', flatFold.maekawa);
     updateStats(tree.nodes.length, result.leaves.length, steps.length, steps.length);
+  }
+
+  // The solver runs in short slices so that the page stays responsive.
+  // When another model replaces the shown one, the old run stops at its next slice.
+  function followFoldPath(model, shown) {
+    var job = FoldPath.start(model);
+    setMotion('pending', 'Computing a fold path. Until it is ready, each point moves on a straight line and the paper can stretch.');
+    setTimeout(function slice() {
+      if (foldModel !== shown) return;
+      if (!job.step(12)) { setTimeout(slice, 0); return; }
+      if (job.result.ok) {
+        shown.path = job.result;
+        setMotion('spring', 'The paper folds on a computed path. Faces bend only along their diagonals, and edges stretch by at most about ' +
+          (100 * job.result.strain).toFixed(1) + '%.');
+      } else {
+        setMotion('linear', 'No fold path was found for this tree. Each point moves on a straight line, and the paper can stretch.');
+      }
+      Renderer.renderFOLD(shown);
+    }, 0);
+  }
+
+  function setMotion(state, title) {
+    var timeline = document.getElementById('timeline');
+    timeline.dataset.motion = state;
+    timeline.title = title;
   }
 
   // ── Validation ────────────────────────────

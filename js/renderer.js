@@ -21,6 +21,7 @@ const Renderer = (() => {
 
   // FOLD rendering
   let foldMeshFront = null, foldMeshBack = null, foldEdgeLines = null;
+  let pathNow = null, pathEnd = null;
 
   const SEGS = 48;
   const CREASE_SAMPLES = 20;
@@ -321,10 +322,29 @@ const Renderer = (() => {
       centerX /= folded.length; centerZ /= folded.length;
     }
 
+    // On a fold path the display gap of displayCoords opens only near the end.
+    const path = spatial && foldData.path;
+    let gap = 0;
+    if (path) {
+      pathNow = path.at(t, pathNow && pathNow.length === 3 * verts.length ? pathNow : null);
+      pathEnd = path.at(1, pathEnd && pathEnd.length === 3 * verts.length ? pathEnd : null);
+      const w = Math.min(1, Math.max(0, (t - 0.9) / 0.1));
+      gap = w * w * (3 - 2 * w);
+    }
+
     // Interpolate flat → folded, with Y from distance to body center
     const positions = [];
     for (let i = 0; i < verts.length; i++) {
       const flat = verts[i];
+      if (path) {
+        const f = folded[i];
+        positions.push(
+          (pathNow[3 * i] + (f[0] - pathEnd[3 * i]) * gap - 0.5) * 2,
+          (pathNow[3 * i + 1] + (f[1] - pathEnd[3 * i + 1]) * gap) * 2,
+          (pathNow[3 * i + 2] + (f[2] - pathEnd[3 * i + 2]) * gap - 0.5) * 2
+        );
+        continue;
+      }
       if (spatial) {
         const f = folded[i];
         positions.push(

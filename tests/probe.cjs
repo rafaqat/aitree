@@ -312,6 +312,38 @@ function check(name, ok, detail) {
   check('fold preset: Wireframe button applies to the FOLD model', fv.wire.length === 2 && fv.wire.every(Boolean), fv.wire);
   check('fold preset: Crease Lines button hides the FOLD edge lines', fv.edgeLinesVisible.length === 1 && fv.edgeLinesVisible[0] === false, fv.edgeLinesVisible);
 
+  // 19. Tree mode folds on a computed path that keeps the paper size
+  const foldMesh = () => page.evaluate(() => {
+    let out = null;
+    window.__scene.traverse(o => {
+      if (!out && o.isMesh && o.geometry.type === 'BufferGeometry') out = { pos: Array.from(o.geometry.attributes.position.array), index: Array.from(o.geometry.index.array) };
+    });
+    return out;
+  });
+  const motion = () => page.evaluate(() => document.getElementById('timeline').dataset.motion);
+  await selectPreset('crane'); await page.waitForTimeout(100);
+  await page.click('#mode-tree'); await page.waitForTimeout(50);
+  await page.click('#btn-compute');
+  await page.waitForFunction(() => document.getElementById('timeline').dataset.motion !== 'pending', null, { timeout: 20000 });
+  const craneMotion = await motion();
+  await setTimeline(0); await page.waitForTimeout(50);
+  const flatMesh = await foldMesh();
+  await setTimeline(500); await page.waitForTimeout(50);
+  const midMesh = await foldMesh();
+  const edgeLength = (P, a, b) => Math.hypot(P[3 * a] - P[3 * b], P[3 * a + 1] - P[3 * b + 1], P[3 * a + 2] - P[3 * b + 2]);
+  let stretch = 0;
+  for (let i = 0; i < midMesh.index.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      const a = midMesh.index[i + k], b = midMesh.index[i + (k + 1) % 3];
+      stretch = Math.max(stretch, Math.abs(edgeLength(midMesh.pos, a, b) / edgeLength(flatMesh.pos, a, b) - 1));
+    }
+  }
+  check('tree compute: at 50% every triangle edge is within 2% of its flat length', craneMotion === 'spring' && stretch <= 0.02, { motion: craneMotion, stretch: +stretch.toFixed(4) });
+  await selectPreset('crane-fold'); await page.waitForTimeout(100);
+  const presetMotion = await motion();
+  check('fold preset: the timeline says it has no computed fold path', presetMotion === 'linear', presetMotion);
+  await page.click('#mode-draw');
+
   check('end: no console or page errors during the run', errors.length === 0, errors.slice(0, 5));
   const failed = results.filter(r => !r.ok).length;
   console.log('\n' + (results.length - failed) + ' passed, ' + failed + ' failed, ' + results.length + ' total');
