@@ -266,14 +266,35 @@ function check(name, ok, detail) {
   const s3 = await sceneState();
   check('import after fold preset: imported crease folds on the grid paper', u.steps === 1 && s.planeVisible === true && s.foldMeshes === 0 && s3.planeMaxY > 0.01, { steps: u.steps, planeVisible: s.planeVisible, foldMeshes: s.foldMeshes, planeMaxY: s3.planeMaxY });
 
-  // 17. Editing the tree while a FOLD preset is shown clears the 3D model with the rest of the output
+  // 17. A tree edit clears only output that came from the tree
+  const addTreeNode = async (dx, dy) => {
+    await page.click('#mode-tree'); await page.waitForTimeout(50);
+    await page.click('#tree-toolbar .tb[data-tmode="add"]');
+    const p = await page.evaluate(([dx, dy]) => { const r = document.getElementById('tree-canvas').getBoundingClientRect(); return { x: r.left + dx, y: r.top + dy }; }, [dx, dy]);
+    await page.mouse.click(p.x, p.y); await page.waitForTimeout(100);
+  };
   await selectPreset('crane-fold'); await page.waitForTimeout(100);
-  await page.click('#mode-tree'); await page.waitForTimeout(50);
-  await page.click('#tree-toolbar .tb[data-tmode="add"]');
-  const tr2 = await page.evaluate(() => { const r = document.getElementById('tree-canvas').getBoundingClientRect(); return { x: r.left + 40, y: r.top + 600 }; });
-  await page.mouse.click(tr2.x, tr2.y); await page.waitForTimeout(100);
+  const presetSteps = (await ui()).steps;
+  await addTreeNode(40, 600);
   s = await sceneState(); u = await ui();
-  check('tree edit after fold preset: stale folded model is removed', s.foldMeshes === 0 && u.steps === 0, { foldMeshes: s.foldMeshes, steps: u.steps, emptyMsg: u.emptyMsg });
+  check('tree edit after fold preset: the preset stays', s.foldMeshes === 2 && u.steps === presetSteps && u.emptyMsg !== 'block', { foldMeshes: s.foldMeshes, steps: u.steps, presetSteps, emptyMsg: u.emptyMsg });
+
+  await page.click('#mode-draw'); await page.waitForTimeout(50);
+  await page.evaluate(() => Designer.setCreases([]));
+  await page.click('#draw-toolbar .tb[data-tool="valley"]');
+  await clickUnit(0.25, 0); await clickUnit(0.25, 1); await page.waitForTimeout(100);
+  await addTreeNode(60, 620);
+  s = await sceneState(); u = await ui();
+  const drawnLeft = await page.evaluate(() => Designer.getCreases().length);
+  check('tree edit keeps the creases drawn in Draw mode', drawnLeft === 1 && u.steps === 1 && s.planeVisible === true, { designerCreases: drawnLeft, steps: u.steps, planeVisible: s.planeVisible });
+
+  await selectPreset('crane'); await page.waitForTimeout(100);
+  await page.click('#mode-tree'); await page.waitForTimeout(50);
+  await page.click('#btn-compute'); await page.waitForTimeout(200);
+  const computed = await sceneState();
+  await addTreeNode(40, 600);
+  s = await sceneState(); u = await ui();
+  check('tree edit after Compute removes the computed model', computed.foldMeshes === 2 && s.foldMeshes === 0 && u.steps === 0, { foldMeshesBefore: computed.foldMeshes, foldMeshesAfter: s.foldMeshes, steps: u.steps });
   await page.click('#mode-draw');
 
   // 18. View buttons also apply to a FOLD preset, and survive a re-render

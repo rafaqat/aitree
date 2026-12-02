@@ -14,6 +14,8 @@
   let gpuRAF = null;
   // FOLD face data shown in the 3D view, or null when the grid paper shows the steps.
   let foldModel = null;
+  // True while the output on screen came from Compute in Tree mode. Only that output goes stale when the tree changes.
+  let treeOutputShown = false;
 
   // ── Boot ──────────────────────────────────
 
@@ -82,6 +84,7 @@
 
     if (data.isFOLD && data.foldData) {
       foldModel = data.foldData;
+      treeOutputShown = false;
       StepSequencer.setProgress(1);
     } else {
       loadStepsIntoEngine(data.steps);
@@ -99,6 +102,7 @@
 
   function loadStepsIntoEngine(steps) {
     foldModel = null;
+    treeOutputShown = false;
     Renderer.clearFOLD();
 
     // Build mesh with fold-line-snapped vertices
@@ -430,8 +434,7 @@
 
     // Tree graph changes
     TreeGraph.onChanged = function(tree) {
-      runValidation([], [], tree);
-      clearComputedTreeOutput(tree);
+      dropTreeOutput(tree, Validator.validate([], [], tree).tree);
     };
 
     // Window resize
@@ -452,16 +455,10 @@
   function computeFromTree() {
     var tree = TreeGraph.getTree();
     if (!tree.nodes.length || !tree.edges.length) return;
-    var validation = runValidation([], [], tree);
-    if (validation.tree !== 'pass') {
-      clearComputedTreeOutput(tree);
-      return;
-    }
-
-    var result = TreeMethod.compute(tree);
-    if (!result.ok) {
-      clearComputedTreeOutput(tree);
-      setDot('v-tree', 'fail');
+    var treeStatus = Validator.validate([], [], tree).tree;
+    var result = treeStatus === 'pass' ? TreeMethod.compute(tree) : null;
+    if (!result || !result.ok) {
+      dropTreeOutput(tree, 'fail');
       return;
     }
     TreeGraph.setCircles(result.leaves);
@@ -496,6 +493,7 @@
       foldedCoords: model.foldedCoords,
       displayCoords: model.displayCoords
     };
+    treeOutputShown = true;
     StepSequencer.setProgress(1);
     Renderer.showEmpty(false);
 
@@ -568,6 +566,17 @@
         btn.classList.toggle('on', StepSequencer.isPlaying());
       }
     }
+  }
+
+  function dropTreeOutput(tree, treeStatus) {
+    if (treeOutputShown) {
+      runValidation([], [], tree);
+      clearComputedTreeOutput(tree);
+    } else {
+      TreeGraph.setCircles([]);
+      setText('s-nodes', tree.nodes.length);
+    }
+    setDot('v-tree', treeStatus);
   }
 
   function clearComputedTreeOutput(tree) {
