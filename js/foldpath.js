@@ -9,6 +9,7 @@
  *   FoldPath.start(model) -> job; job.step(budgetMs) runs until the budget is used and
  *   returns true when job.result is set. FoldPath.compute(model) runs a job to the end.
  *   A result is { ok: true, frames, arc, strain, attempt, at(t, out) } or { ok: false, reason }.
+ *   strain is the worst edge strain of at(t) over all t. It is at most FoldPath.MAX_STRAIN.
  */
 const FoldPath = (() => {
   // Tried in order until one reaches the base. Measured without the work limit on seeds 1 to 500
@@ -29,6 +30,8 @@ const FoldPath = (() => {
   const FIT = 1e-4;
   const SHUT = 1e-6;
   const ROOF = 0.05;
+  // A path that stretches or shortens an edge by more than this is not a result.
+  const MAX_STRAIN = 0.08;
   const CENTRE = [0.5, 0, 0.5];
 
   const wrap = x => x - 2 * Math.PI * Math.round(x / (2 * Math.PI));
@@ -383,7 +386,8 @@ const FoldPath = (() => {
     frames[frames.length - 1] = Float64Array.from(X1);
 
     let strain = 0;
-    for (const F of frames) strain = Math.max(strain, worstStrain(sys, F));
+    for (let k = 1; k < frames.length; k++) strain = Math.max(strain, worstStrain(sys, frames[k - 1], frames[k]));
+    if (strain > MAX_STRAIN) return 'an edge stretches by ' + (100 * strain).toFixed(1) + '%, and the limit is ' + 100 * MAX_STRAIN + '%';
     return makePath(frames, arcOf(frames, V), strain, attempt);
   }
 
@@ -449,13 +453,20 @@ const FoldPath = (() => {
     return arc;
   }
 
-  function worstStrain(sys, X) {
+  // Worst edge strain on the straight move from frame A to frame B, which is what at(t) returns.
+  // An edge is longest at one end of the move. It can be shortest between the ends.
+  function worstStrain(sys, A, B) {
     const { ends, rest } = sys;
     let worst = 0;
     for (let e = 0; e < rest.length; e++) {
-      const a = ends[2 * e], b = ends[2 * e + 1];
-      const len = Math.hypot(X[3 * a] - X[3 * b], X[3 * a + 1] - X[3 * b + 1], X[3 * a + 2] - X[3 * b + 2]);
-      worst = Math.max(worst, Math.abs(len - rest[e]) / rest[e]);
+      const a = 3 * ends[2 * e], b = 3 * ends[2 * e + 1];
+      const ax = A[a] - A[b], ay = A[a + 1] - A[b + 1], az = A[a + 2] - A[b + 2];
+      const dx = B[a] - B[b] - ax, dy = B[a + 1] - B[b + 1] - ay, dz = B[a + 2] - B[b + 2] - az;
+      const dd = dx * dx + dy * dy + dz * dz;
+      const f = dd > 0 ? Math.min(1, Math.max(0, -(ax * dx + ay * dy + az * dz) / dd)) : 0;
+      const longest = Math.max(Math.hypot(ax, ay, az), Math.hypot(ax + dx, ay + dy, az + dz));
+      const shortest = Math.hypot(ax + f * dx, ay + f * dy, az + f * dz);
+      worst = Math.max(worst, (longest - rest[e]) / rest[e], (rest[e] - shortest) / rest[e]);
     }
     return worst;
   }
@@ -476,7 +487,7 @@ const FoldPath = (() => {
     return { ok: true, frames, arc, strain, attempt, at };
   }
 
-  return { start, compute, foldAngle };
+  return { start, compute, foldAngle, MAX_STRAIN };
 })();
 
 if (typeof module !== 'undefined') module.exports = FoldPath;

@@ -10,7 +10,7 @@ const TreeMethod = require(js('treemethod.js'));
 const FoldPath = require(js('foldpath.js'));
 const Presets = vm.runInThisContext(fs.readFileSync(js('presets.js'), 'utf8') + '\nPresets;');
 
-// Measured floor, not a goal: 75 of the 79 cases below reach the base today.
+// Measured floor, not a goal: 75 of the 80 cases below reach the base today.
 const OK_FLOOR = 75;
 const SAMPLES = 200;
 const MAX_SAMPLE_MOVE = 0.06;
@@ -59,6 +59,7 @@ function check(model, result, bound) {
   }
   if (!finite) fails.push('a sample has a number that is not finite');
   if (!(worst <= bound)) fails.push('worst strain ' + worst.toExponential(2) + ' is above ' + bound);
+  if (!(worst <= result.strain + 1e-12)) fails.push('a sample has strain ' + worst.toExponential(3) + ', above the reported ' + result.strain.toExponential(3));
   if (!(step <= MAX_SAMPLE_MOVE)) fails.push('a vertex moves ' + step.toFixed(4) + ' between samples');
   return { fails, worst };
 }
@@ -159,8 +160,10 @@ for (const { key } of Presets.getList()) {
   const preset = Presets.load(key);
   if (preset.tree.nodes.length) cases.push({ name: 'preset ' + key, tree: preset.tree, bound: 0.02, mustReach: true });
 }
-for (const [name, t] of Object.entries(handMade)) cases.push({ name, tree: t, bound: 0.08, mustReach: MUST_REACH.includes(name) });
-for (let seed = 1; seed <= 60; seed++) cases.push({ name: 'random ' + seed, tree: randomTree(seed), bound: 0.08, mustReach: false });
+for (const [name, t] of Object.entries(handMade)) cases.push({ name, tree: t, bound: FoldPath.MAX_STRAIN, mustReach: MUST_REACH.includes(name) });
+for (let seed = 1; seed <= 60; seed++) cases.push({ name: 'random ' + seed, tree: randomTree(seed), bound: FoldPath.MAX_STRAIN, mustReach: false });
+// The softer settings reach this base only with an edge that stretches by 9.7%.
+cases.push({ name: 'random 199', tree: randomTree(199), bound: FoldPath.MAX_STRAIN, mustReach: false });
 
 let reached = 0;
 for (const c of cases) {

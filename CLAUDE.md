@@ -44,7 +44,7 @@ aitree/
 - Fold steps labeled A-Z sequentially
 - Rigid hinge folding (not soft deformation)
 - Each fold step accumulates on previous (Step B folds on Step A's result)
-- Tree mode timeline: the paper moves on the path from `foldpath.js`. Faces bend along their triangulation diagonals. Edge strain stays at or below 1.1% on the preset trees and 8% on the random test trees (`tests/foldpath.test.cjs`). `#timeline` has `data-motion` set to `pending`, `spring` or `linear`.
+- Tree mode timeline: the paper moves on the path from `foldpath.js`. Faces bend along their triangulation diagonals. No path changes an edge length by more than 8% (`FoldPath.MAX_STRAIN`); a tree without such a path moves on straight lines. On the preset trees the strain stays at or below 1.1% (`tests/foldpath.test.cjs`). `#timeline` has `data-motion` set to `pending`, `spring` or `linear`.
 
 ## Running
 

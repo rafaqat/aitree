@@ -375,8 +375,8 @@
       if (job.result.ok) {
         shown.path = job.result;
         easeIntoPath(shown);
-        setMotion('spring', 'The paper folds on a computed path. Faces bend only along their diagonals, and edges stretch by at most about ' +
-          (100 * job.result.strain).toFixed(1) + '%.');
+        setMotion('spring', 'The paper folds on a computed path. Faces bend only along their diagonals, and edges stretch by at most ' +
+          (Math.ceil(1000 * job.result.strain) / 10).toFixed(1) + '%.');
       } else {
         setMotion('linear', 'No fold path was found for this tree. Each point moves on a straight line, and the paper can stretch.');
       }
