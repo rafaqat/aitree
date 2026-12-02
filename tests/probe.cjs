@@ -75,7 +75,6 @@ function check(name, ok, detail) {
 
   // 1. Boot
   check('boot: no console or page errors', errors.length === 0, errors.slice(0, 5));
-  check('info: GPU solver enabled / WebGL2 context', true, await page.evaluate(() => [GPUSolver.isEnabled(), window.__isWebGL2]));
 
   // 2. FOLD preset shows the folded model, so the timeline must agree with it
   let s = await sceneState(), u = await ui();

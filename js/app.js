@@ -1,17 +1,13 @@
 /**
  * app.js — Boot, wiring, global state
  *
- * Uses GPUSolver for physics-based simultaneous folding.
- * Falls back to FoldEngine (virtual UV) if GPU not available.
+ * FoldEngine folds the grid paper step by step. FOLD and tree models show as face meshes.
  */
 (function() {
   'use strict';
 
   let currentMode = 'draw';
   let wfOn = false, clOn = true;
-  let useGPU = false;
-  let gpuAnimating = false;
-  let gpuRAF = null;
   // FOLD face data shown in the 3D view, or null when the grid paper shows the steps.
   let foldModel = null;
   // True while the output on screen came from Compute in Tree mode. Only that output goes stale when the tree changes.
@@ -26,14 +22,6 @@
     }
 
     try { Renderer.init(); } catch(e) { console.error('Renderer init failed:', e); }
-
-    // Try to init GPU solver (optional — fails gracefully)
-    try {
-      useGPU = GPUSolver.init(Renderer.getRenderer());
-    } catch(e) {
-      useGPU = false;
-      console.warn('GPU solver unavailable:', e.message);
-    }
 
     Designer.init(document.getElementById('draw-canvas'));
     TreeGraph.init(document.getElementById('tree-canvas'));
@@ -109,73 +97,12 @@
     var foldLines = steps.map(function(s) { return s.line; });
     Renderer.rebuildMesh(foldLines);
 
-    if (useGPU) {
-      loadGPUSolver(steps);
-    } else {
-      // CPU fallback — update fold at 0
-      updateFoldCPU(0);
-    }
+    updateFold(0);
     updateCreaseLines(steps);
     syncTransportUI(0);
   }
 
-  function loadGPUSolver(steps) {
-    var baseMesh = Renderer.getBaseMesh();
-    var verts = baseMesh.vertices;
-    var subdivisions = baseMesh.subdivisions;
-
-    // Build edges from grid
-    var edges = GPUSolver.buildEdgesFromGrid(subdivisions);
-
-    // Build crease info (which edges are fold creases + target angles)
-    // For now we just load the mesh topology — the GPU solver
-    // enforces distance constraints which keeps the paper rigid
-    GPUSolver.loadMesh({
-      vertices: verts.map(function(v) { return { x: v.x, y: 0, z: v.z }; }),
-      edges: edges,
-      creases: steps
-    });
-
-    GPUSolver.setCreasePercent(0);
-    stopGPUAnimation();
-  }
-
-  // ── GPU Animation Loop ──────────────────
-
-  function startGPUAnimation() {
-    if (gpuAnimating) return;
-    gpuAnimating = true;
-
-    function tick() {
-      if (!gpuAnimating) return;
-
-      // Run multiple solver steps per frame for convergence
-      for (var i = 0; i < 8; i++) {
-        var positions = GPUSolver.step();
-        if (positions) {
-          Renderer.updatePaper(positions);
-        }
-      }
-
-      var pct = GPUSolver.getCreasePercent();
-      syncTransportUI(pct);
-
-      gpuRAF = requestAnimationFrame(tick);
-    }
-    gpuRAF = requestAnimationFrame(tick);
-  }
-
-  function stopGPUAnimation() {
-    gpuAnimating = false;
-    if (gpuRAF) {
-      cancelAnimationFrame(gpuRAF);
-      gpuRAF = null;
-    }
-  }
-
-  // ── CPU Fallback ────────────────────────
-
-  function updateFoldCPU(globalT) {
+  function updateFold(globalT) {
     var baseMesh = Renderer.getBaseMesh();
     var steps = StepSequencer.getSteps();
     var folded = FoldEngine.computeFoldState(baseMesh, steps, globalT);
@@ -248,85 +175,19 @@
 
   function wireTransport() {
     document.getElementById('btn-prev').addEventListener('click', function() {
-      if (useGPU) {
-        var pct = Math.max(0, GPUSolver.getCreasePercent() - 0.1);
-        GPUSolver.setCreasePercent(pct);
-        startGPUAnimation();
-        setTimeout(stopGPUAnimation, 500);
-      } else {
-        StepSequencer.prev();
-      }
+      StepSequencer.prev();
     });
 
     document.getElementById('btn-play').addEventListener('click', function() {
-      if (useGPU) {
-        if (gpuAnimating) {
-          stopGPUAnimation();
-        } else {
-          // Animate creasePercent from current to 1
-          animateGPUFold();
-        }
-        var btn = document.getElementById('btn-play');
-        btn.textContent = gpuAnimating ? 'Pause' : 'Play';
-        btn.classList.toggle('on', gpuAnimating);
-      } else {
-        StepSequencer.togglePlay();
-        var btn = document.getElementById('btn-play');
-        btn.textContent = StepSequencer.isPlaying() ? 'Pause' : 'Play';
-        btn.classList.toggle('on', StepSequencer.isPlaying());
-      }
+      StepSequencer.togglePlay();
+      var btn = document.getElementById('btn-play');
+      btn.textContent = StepSequencer.isPlaying() ? 'Pause' : 'Play';
+      btn.classList.toggle('on', StepSequencer.isPlaying());
     });
 
     document.getElementById('btn-next').addEventListener('click', function() {
-      if (useGPU) {
-        var pct = Math.min(1, GPUSolver.getCreasePercent() + 0.1);
-        GPUSolver.setCreasePercent(pct);
-        startGPUAnimation();
-        setTimeout(stopGPUAnimation, 500);
-      } else {
-        StepSequencer.next();
-      }
+      StepSequencer.next();
     });
-  }
-
-  function animateGPUFold() {
-    var speed = parseFloat(document.getElementById('speed').value) / 5;
-    gpuAnimating = true;
-
-    function tick() {
-      if (!gpuAnimating) return;
-
-      var pct = GPUSolver.getCreasePercent();
-      pct += 0.002 * speed;
-
-      if (pct >= 1) {
-        pct = 1;
-        GPUSolver.setCreasePercent(pct);
-        // Run final convergence steps
-        for (var i = 0; i < 20; i++) {
-          var positions = GPUSolver.step();
-          if (positions) Renderer.updatePaper(positions);
-        }
-        stopGPUAnimation();
-        syncTransportUI(1);
-        var btn = document.getElementById('btn-play');
-        btn.textContent = 'Play';
-        btn.classList.remove('on');
-        return;
-      }
-
-      GPUSolver.setCreasePercent(pct);
-
-      for (var j = 0; j < 6; j++) {
-        var positions = GPUSolver.step();
-        if (positions) Renderer.updatePaper(positions);
-      }
-
-      syncTransportUI(pct);
-      gpuRAF = requestAnimationFrame(tick);
-    }
-
-    gpuRAF = requestAnimationFrame(tick);
   }
 
   // ── Sliders ───────────────────────────────
@@ -335,13 +196,7 @@
     var timeline = document.getElementById('timeline');
     timeline.addEventListener('input', function() {
       var val = parseFloat(timeline.value) / 1000;
-      if (useGPU) {
-        GPUSolver.setCreasePercent(val);
-        startGPUAnimation();
-        setTimeout(stopGPUAnimation, 300);
-      } else {
-        StepSequencer.setProgress(val);
-      }
+      StepSequencer.setProgress(val);
     });
 
     var speed = document.getElementById('speed');
@@ -402,11 +257,9 @@
       if (foldModel) {
         foldModel.t = globalT;
         Renderer.renderFOLD(foldModel);
-      } else if (useGPU) {
-        return;
       } else {
         Renderer.setActiveStep(activeIdx);
-        updateFoldCPU(globalT);
+        updateFold(globalT);
       }
       syncTransportUI(globalT);
     };
@@ -448,7 +301,7 @@
   // ── Shared Helpers ───────────────────────
 
   function updateCreaseLines(steps) {
-    var progress = useGPU ? GPUSolver.getCreasePercent() : StepSequencer.getProgress();
+    var progress = StepSequencer.getProgress();
     Renderer.updateCreaseLines(steps, FoldEngine.activeStepIndex(steps, progress));
   }
 
@@ -547,7 +400,7 @@
 
   function syncTransportUI(globalT) {
     if (typeof globalT !== 'number') {
-      globalT = useGPU ? GPUSolver.getCreasePercent() : StepSequencer.getProgress();
+      globalT = StepSequencer.getProgress();
     }
 
     StepSequencer.updateStepList(globalT);
@@ -559,12 +412,10 @@
     var pct = document.getElementById('pct');
     if (pct) pct.textContent = Math.round(globalT * 100) + '%';
 
-    if (!useGPU) {
-      var btn = document.getElementById('btn-play');
-      if (btn) {
-        btn.textContent = StepSequencer.isPlaying() ? 'Pause' : 'Play';
-        btn.classList.toggle('on', StepSequencer.isPlaying());
-      }
+    var btn = document.getElementById('btn-play');
+    if (btn) {
+      btn.textContent = StepSequencer.isPlaying() ? 'Pause' : 'Play';
+      btn.classList.toggle('on', StepSequencer.isPlaying());
     }
   }
 

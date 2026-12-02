@@ -559,12 +559,11 @@ const Renderer = (() => {
     const el = document.getElementById('empty-msg');
     if (el) el.style.display = show ? 'block' : 'none';
   }
-  function getRenderer() { return renderer; }
 
   // ── Public API ────────────────────────────────
 
   return {
-    init, resize, updatePaper, getBaseMesh, rebuildMesh, getRenderer,
+    init, resize, updatePaper, getBaseMesh, rebuildMesh,
     updateCreaseLines, setActiveStep, setWireframe, setCreaseLinesVisible,
     renderFOLD, clearFOLD, setGroupTilt, showEmpty
   };
